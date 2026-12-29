@@ -1,0 +1,48 @@
+{
+  "case": {
+    "id": "CASE-002",
+    "symptoms": ["S1", "S2", "S4", "S7"]
+  },
+  "diseases": [
+    {
+      "name": "Fictional Disease A",
+      "symptoms": ["S1", "S2", "S4", "S8"]
+    },
+    {
+      "name": "Fictional Disease B",
+      "symptoms": ["S2", "S4"]
+    },
+    {
+      "name": "Fictional Disease C",
+      "symptoms": ["S3", "S5", "S6"]
+    },
+    {
+      "name": "Fictional Disease D",
+      "symptoms": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]
+    },
+    {
+      "name": "Fictional Disease E",
+      "symptoms": ["S7"]
+    },
+    {
+      "name": "Fictional Disease F",
+      "symptoms": ["S1", "S2", "S4", "S7"]
+    },
+    {
+      "name": "Fictional Disease G",
+      "symptoms": ["S1", "S7", "S9"]
+    },
+    {
+      "name": "Fictional Disease H",
+      "symptoms": ["S2", "S4", "S10"]
+    },
+    {
+      "name": "Fictional Disease I",
+      "symptoms": []
+    },
+    {
+      "name": "Fictional Disease J",
+      "symptoms": ["S4", "S4", "S7", "S11"]
+    }
+  ]
+}
