@@ -1,0 +1,10 @@
+.env
+data/
+__pycache__/
+*.pyc
+*.pkl
+*.joblib
+.ipynb_checkpoints/
+.venv/
+
+.pytest_cache/

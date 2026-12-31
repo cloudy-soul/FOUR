@@ -1,0 +1,27 @@
+pandas
+numpy
+scikit-learn
+xgboost; sys_platform != 'linux'
+xgboost-cpu; sys_platform == 'linux'
+shap
+networkx
+python-louvain
+obonet
+requests
+tenacity
+pydantic
+sqlalchemy>=2,<3
+alembic
+psycopg[binary]
+fastapi
+uvicorn
+httpx
+pytest
+python-dotenv
+argon2-cffi
+pyarrow
+
+# Intel macOS wheel compatibility
+numba==0.60.0
+llvmlite==0.43.0
+karateclub==1.2.2

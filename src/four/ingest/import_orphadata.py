@@ -3,9 +3,9 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 
-PROJECT_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = Path(__file__).resolve().parents[3]
 XML_PATH = PROJECT_DIR / "data" / "raw" / "en_product4.xml"
-OUTPUT_PATH = PROJECT_DIR / "data" / "disease_catalogue.json"
+OUTPUT_PATH = PROJECT_DIR / "data" / "processed" / "disease_catalogue.json"
 DISEASE_LIMIT = 10
 
 
@@ -19,10 +19,10 @@ def import_diseases(xml_path, limit):
 
         symptoms = []
         symptom_path = (
-            "{*}HPODisorderAssociationList/"
-            "{*}HPODisorderAssociation/"
-            "{*}HPO/"
-            "{*}HPOId"
+            "{*}HpoDisorderAssociationList/"
+            "{*}HpoDisorderAssociation/"
+            "{*}Hpo/"
+            "{*}HpoId"
         )
 
         for element in disorder.iterfind(symptom_path):

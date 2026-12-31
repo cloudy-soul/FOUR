@@ -1,0 +1,37 @@
+x-db: &db
+  image: postgres:16
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d $$POSTGRES_DB"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  db_main:
+    <<: *db
+    environment:
+      POSTGRES_DB: four
+      POSTGRES_PASSWORD: ${MAIN_PASSWORD:?Set MAIN_PASSWORD in .env}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["main_data:/var/lib/postgresql/data"]
+
+  db_node_a:
+    <<: *db
+    environment:
+      POSTGRES_DB: four_node_a
+      POSTGRES_PASSWORD: ${NODE_A_PASSWORD:?Set NODE_A_PASSWORD in .env}
+    ports: ["127.0.0.1:55433:5432"]
+    volumes: ["node_a_data:/var/lib/postgresql/data"]
+
+  db_node_b:
+    <<: *db
+    environment:
+      POSTGRES_DB: four_node_b
+      POSTGRES_PASSWORD: ${NODE_B_PASSWORD:?Set NODE_B_PASSWORD in .env}
+    ports: ["127.0.0.1:55434:5432"]
+    volumes: ["node_b_data:/var/lib/postgresql/data"]
+
+volumes:
+  main_data:
+  node_a_data:
+  node_b_data:

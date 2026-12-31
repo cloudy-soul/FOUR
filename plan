@@ -1,0 +1,660 @@
+# FOUR — Backend Runbook (logic and database only)
+FOUR — Master Project Guide
+
+Federated Ontology-agnostic Undiagnosed Registry Engine
+
+1. The project on one page
+The problem
+
+People with ultra-rare genetic diseases often wait years for a diagnosis. Typical published averages are roughly 4-7 years, with enormous variation. The pattern that would explain their illness only becomes visible when their genetic variants and symptoms are compared with those of other patients, who are scattered across hospitals and countries that cannot freely share records.
+
+The idea in one sentence
+
+FOUR estimates how dangerous a patient's genetic variants are, understands which symptoms are medically related, looks for groups of similar patients that match no known disease, and lets separate institutions compare patients while exchanging only coarse match scores instead of records.
+
+The four capabilities
+#	Capability	Core technique	Trained?
+1	Variant pathogenicity scoring	XGBoost + probability calibration	Yes (supervised)
+2	Phenotype similarity and disease ranking	Resnik/Lin baseline vs node2vec embeddings	node2vec learns from graph structure (no labels)
+3	Syndrome discovery	Louvain community detection on a patient-similarity graph	No (algorithm)
+4	Federated matching	Score-only protocol with binning, noise, query budgets, audit log	No (software + threat model)
+What FOUR is not
+Not a clinical tool and not clinically validated.
+Not trained or tested on real patient records (none are freely available). All patients are synthetic, built from real disease knowledge bases.
+Not federated learning (no weights or gradients are exchanged). It is federated matching.
+Not a claim of novelty inside any single component. The novelty is the combination and the evaluation.
+Why it is impressive, and how you prove it
+Component	The genuinely hard problem	Evidence you will produce
+Variant model	Learning from small, noisy, imbalanced, leakage-prone labels; data plumbing across three different ID systems	Attrition table, random-vs-gene-grouped AUC gap, calibrated reliability diagram, per-feature ablation
+Phenotype similarity	Ontologies are DAGs, not trees; a learned embedding is only a result if it beats the classical baseline	Head-to-head table across noise levels with seed variance
+Synthetic generator	Making recovery non-trivial so you are not just validating your own generator	Presets, measured perturbation rates, adversarial overlap pairs
+Syndrome discovery	Clustering with no ground truth, Louvain's known failure modes, claiming "discovery" honestly	Recovery curve vs noise, stability across seeds, hold-out novelty test
+Federated matching	"Only scores cross the boundary" is not automatically private	Threat model, working attack, privacy-utility trade-off table
+Integration	Combining evidence without training on circular synthetic labels	Phenotype-only vs variant-only vs combined ablation
+
+A deliberately tedious, step-by-step procedure for building the complete working backend of FOUR, including the new family-connection module. There is no frontend here. "Done" means every capability works through Python functions, a command line, and a thin service layer (API), all backed by the database and covered by tests.
+
+**How to use it:** do the phases in order. Each step says what to do and how to check it worked. Do not start a phase until the previous phase's final check passes. Steps marked **(verify)** rely on third-party documentation or memory; confirm them against the official source when you reach them.
+
+---
+
+## 0. What "final working backend" means
+
+| Included | Excluded |
+|---|---|
+| PostgreSQL databases and migrations | Any user interface (Streamlit, React) |
+| Loaders for ClinVar, HPO, Orphadata, annotation services | Real patient data |
+| Variant model: training, calibration, scoring | GPUs, paid services |
+| Phenotype similarity: Resnik, Lin, node2vec, disease ranking | Formal differential-privacy proofs |
+| Synthetic patient generator | Clinical validation or deployment |
+| Syndrome discovery | Public hosting of the family module |
+| Federated nodes, mitigations, attack simulation | |
+| Integration ranker and service layer (API) | |
+| Family registry and anonymous connection requests | |
+| Experiment logging, tests, acceptance script | |
+
+---
+
+## 1. Decisions to make before step A1
+
+Write each decision into `docs/DECISIONS.md` with the date and the reason.
+
+| # | Decision | Recommended default | Why |
+|---|---|---|---|
+| D1 | Genome build | GRCh38 | Main Ensembl REST host serves it; gnomAD v4 is GRCh38. GRCh37 is also fine if used everywhere |
+| D2 | Python version | 3.11 | Broad library support |
+| D3 | Database | PostgreSQL 16 (or the current stable release) in Docker | One engine for everything, including per-node databases |
+| D4 | ORM and migrations | SQLAlchemy 2.x plus Alembic | Versioned schema changes |
+| D5 | Validation | Pydantic | Contracts as code |
+| D6 | Service layer | FastAPI | Thin wrapper over the logic |
+| D7 | Task running | A Makefile of commands; no Airflow, no queues | Less to break |
+| D8 | Password hashing (family module) | argon2id via `argon2-cffi` | Standard, memory-hard |
+| D9 | k threshold for public anonymity (family module) | k = 5, configurable | Tune on synthetic data (experiment E16) |
+| D10 | Label review floor | Decide after seeing the attrition table (step C1) | Depends on real counts |
+
+---
+
+## 2. Database design (build this first)
+
+One PostgreSQL server holds the main database `four` with separate schemas. Each simulated institution gets its **own** PostgreSQL container and database. Schemas keep concerns apart and let you grant different database roles different access.
+
+| Schema | Purpose |
+|---|---|
+| `ref` | Reference data: variants, genes, diseases, HPO, annotations, embeddings |
+| `models` | Registry of trained model artifacts |
+| `exp` | Experiment runs and metrics |
+| `syn` | Synthetic cohorts (what scoring code is allowed to see) |
+| `syn_truth` | Ground truth for synthetic cohorts (scoring code must **not** be able to read it) |
+| `fam` | Family registry and connection module |
+
+### 2.1 Roles (principle of least privilege)
+| Role | Can read | Can write |
+|---|---|---|
+| `four_admin` | everything | everything (migrations only) |
+| `four_pipeline` | `ref`, `models`, `exp`, `syn` | `ref`, `models`, `exp`, `syn` |
+| `four_evaluator` | all schemas including `syn_truth` | `exp` |
+| `four_family_api` | `fam`, `ref.disease`, `ref.hpo_term` | `fam` |
+| `fam_public_reader` | only the view `fam.public_profile_v` | nothing |
+
+The scoring code connects as `four_pipeline`, which has no privileges on `syn_truth`. That makes "scoring never sees ground truth" a database guarantee, not a promise.
+
+### 2.2 Schema `ref`
+```sql
+CREATE SCHEMA ref;
+
+CREATE TABLE ref.data_version (
+  name          TEXT PRIMARY KEY,
+  version       TEXT NOT NULL,
+  sha256        TEXT NOT NULL,
+  downloaded_on DATE NOT NULL,
+  source_url    TEXT NOT NULL
+);
+
+CREATE TABLE ref.gene (
+  symbol            TEXT PRIMARY KEY,
+  uniprot_accession TEXT
+);
+
+CREATE TABLE ref.disease (
+  orpha_code TEXT PRIMARY KEY,
+  name       TEXT NOT NULL
+);
+
+CREATE TABLE ref.disease_gene (
+  orpha_code  TEXT NOT NULL REFERENCES ref.disease(orpha_code),
+  gene_symbol TEXT NOT NULL REFERENCES ref.gene(symbol),
+  PRIMARY KEY (orpha_code, gene_symbol)
+);
+
+CREATE TABLE ref.hpo_term (
+  hpo_id      TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  is_obsolete BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE ref.hpo_alt_id (
+  alt_id TEXT PRIMARY KEY,
+  hpo_id TEXT NOT NULL REFERENCES ref.hpo_term(hpo_id)
+);
+
+CREATE TABLE ref.hpo_edge (          -- is_a edges, child -> parent
+  child_id  TEXT NOT NULL REFERENCES ref.hpo_term(hpo_id),
+  parent_id TEXT NOT NULL REFERENCES ref.hpo_term(hpo_id),
+  PRIMARY KEY (child_id, parent_id)
+);
+
+CREATE TABLE ref.disease_term (
+  orpha_code      TEXT NOT NULL REFERENCES ref.disease(orpha_code),
+  hpo_id          TEXT NOT NULL REFERENCES ref.hpo_term(hpo_id),
+  frequency_label TEXT,
+  PRIMARY KEY (orpha_code, hpo_id)
+);
+
+CREATE TABLE ref.variant (
+  variant_key   TEXT PRIMARY KEY,        -- build:chrom:pos:ref>alt
+  genome_build  TEXT NOT NULL,
+  chrom         TEXT NOT NULL,
+  pos           INTEGER NOT NULL,
+  ref_allele    TEXT NOT NULL,
+  alt_allele    TEXT NOT NULL,
+  gene_symbol   TEXT,
+  clnsig        TEXT,
+  clnrevstat    TEXT,
+  clnvc         TEXT,
+  origin_flags  INTEGER,
+  label         SMALLINT,                -- 1 pathogenic, 0 benign, NULL unusable
+  in_pool       BOOLEAN NOT NULL DEFAULT FALSE,
+  fold_id       SMALLINT                 -- gene-grouped fold assignment
+);
+CREATE INDEX ix_variant_gene ON ref.variant(gene_symbol);
+
+CREATE TABLE ref.variant_annotation (
+  variant_key       TEXT PRIMARY KEY REFERENCES ref.variant(variant_key),
+  status            TEXT NOT NULL,       -- ok | failed
+  failure_reason    TEXT,
+  consequence       TEXT,
+  impact            TEXT,
+  sift_score        REAL,
+  polyphen_score    REAL,
+  protein_position  INTEGER,
+  amino_acids       TEXT,
+  conservation      REAL,
+  gnomad_af         REAL,
+  af_missing        BOOLEAN,
+  in_domain         BOOLEAN,
+  annotated_at      TIMESTAMPTZ,
+  annotator_version TEXT
+);
+
+CREATE TABLE ref.protein_domain (
+  uniprot_accession TEXT NOT NULL,
+  feature_type      TEXT NOT NULL,
+  start_pos         INTEGER NOT NULL,
+  end_pos           INTEGER NOT NULL,
+  description       TEXT
+);
+CREATE INDEX ix_domain_acc ON ref.protein_domain(uniprot_accession);
+
+CREATE TABLE ref.variant_oof_score (    -- honest out-of-fold score for every labelled variant
+  variant_key  TEXT PRIMARY KEY REFERENCES ref.variant(variant_key),
+  model_id     UUID NOT NULL,
+  p_raw        REAL NOT NULL,
+  p_calibrated REAL NOT NULL
+);
+
+CREATE TABLE ref.hpo_embedding (
+  model_id UUID NOT NULL,
+  hpo_id   TEXT NOT NULL REFERENCES ref.hpo_term(hpo_id),
+  vector   REAL[] NOT NULL,
+  PRIMARY KEY (model_id, hpo_id)
+);
+```
+
+### 2.3 Schemas `models` and `exp`
+```sql
+CREATE SCHEMA models;
+CREATE TABLE models.model_version (
+  model_id              UUID PRIMARY KEY,
+  component             TEXT NOT NULL,
+  name                  TEXT NOT NULL,
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  artifact_path         TEXT NOT NULL,
+  artifact_sha256       TEXT NOT NULL,
+  training_data_version JSONB,
+  feature_list          JSONB,
+  params                JSONB,
+  metrics               JSONB
+);
+
+CREATE SCHEMA exp;
+CREATE TABLE exp.run (
+  run_id        UUID PRIMARY KEY,
+  experiment_id TEXT NOT NULL,           -- E1 ... E16
+  started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  git_commit    TEXT,
+  seed          INTEGER NOT NULL,
+  config        JSONB NOT NULL,
+  data_versions JSONB
+);
+CREATE TABLE exp.metric (
+  metric_id BIGSERIAL PRIMARY KEY,
+  run_id    UUID NOT NULL REFERENCES exp.run(run_id),
+  name      TEXT NOT NULL,
+  value     DOUBLE PRECISION NOT NULL,
+  split     TEXT,
+  tags      JSONB
+);
+```
+
+### 2.4 Schemas `syn` and `syn_truth`
+Anything that reveals how a patient was built lives in `syn_truth`, including which terms are distractors and which variant is causal.
+```sql
+CREATE SCHEMA syn;
+CREATE SCHEMA syn_truth;
+
+CREATE TABLE syn.cohort (
+  cohort_id  UUID PRIMARY KEY,
+  preset     TEXT NOT NULL,
+  seed       INTEGER NOT NULL,
+  config     JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE syn.patient (
+  case_id      TEXT PRIMARY KEY,
+  cohort_id    UUID NOT NULL REFERENCES syn.cohort(cohort_id),
+  genome_build TEXT NOT NULL
+);
+CREATE TABLE syn.patient_term (
+  case_id TEXT NOT NULL REFERENCES syn.patient(case_id),
+  hpo_id  TEXT NOT NULL,
+  PRIMARY KEY (case_id, hpo_id)
+);
+CREATE TABLE syn.patient_variant (
+  case_id     TEXT NOT NULL REFERENCES syn.patient(case_id),
+  variant_key TEXT NOT NULL,
+  PRIMARY KEY (case_id, variant_key)
+);
+
+CREATE TABLE syn_truth.ground_truth (
+  case_id     TEXT PRIMARY KEY,
+  orpha_code  TEXT NOT NULL,
+  causal_gene TEXT NOT NULL
+);
+CREATE TABLE syn_truth.term_origin (
+  case_id TEXT NOT NULL,
+  hpo_id  TEXT NOT NULL,
+  origin  TEXT NOT NULL CHECK (origin IN ('archetype','parent_substituted','distractor')),
+  PRIMARY KEY (case_id, hpo_id)
+);
+CREATE TABLE syn_truth.variant_role (
+  case_id     TEXT NOT NULL,
+  variant_key TEXT NOT NULL,
+  role        TEXT NOT NULL CHECK (role IN ('causal','background')),
+  PRIMARY KEY (case_id, variant_key)
+);
+```
+
+### 2.5 Per-institution node database (one per container)
+```sql
+CREATE TABLE registry_profile (
+  profile_id   UUID PRIMARY KEY,
+  hpo_terms    TEXT[] NOT NULL,
+  gene_symbols TEXT[] NOT NULL DEFAULT '{}'
+);
+CREATE TABLE query_budget (
+  requester_id TEXT NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL,
+  query_count  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (requester_id, window_start)
+);
+CREATE TABLE audit_log (
+  audit_id     BIGSERIAL PRIMARY KEY,
+  ts           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  requester_id TEXT NOT NULL,
+  query_hash   TEXT NOT NULL,
+  outcome      TEXT NOT NULL,            -- served | denied_budget | rejected_schema
+  response_bin TEXT
+);
+```
+
+### 2.6 Schema `fam` (family module) is specified in Section 12.
+
+---
+
+## 3. Phase A: Environment and repository
+
+**A1.** Install Python 3.11, Git, Docker Desktop, and a PostgreSQL client (`psql`). → Check: `python --version`, `git --version`, `docker --version`, `psql --version` all print.
+
+**A2.** Create the repository `four`, run `git init`, and add a `.gitignore` covering `data/`, `.env`, `*.pkl`, `*.joblib`, `__pycache__/`, notebooks' checkpoints. → Check: `git status` shows a clean tree.
+
+**A3.** Create this layout:
+```
+four/
+  config/            settings, constants
+  data/raw/          frozen downloads (never edited)
+  data/processed/
+  docs/              DECISIONS.md, DATA_VERSIONS.md, ai_use_log.md
+  migrations/        Alembic
+  src/four/
+    core/            config, contracts, db, logging, seeds, tracker
+    ingest/          clinvar, hpo, orphanet loaders
+    variant/         component 1
+    phenotype/       component 2
+    synthetic/       component 3
+    clustering/      component 4
+    federation/      component 5
+    integration/     component 6
+    family/          family module
+    api/             thin service layer
+  tests/
+  scripts/
+  Makefile
+```
+→ Check: folders exist; each `src/four/*` has an `__init__.py`.
+
+**A4.** Create a virtual environment and install: `pandas`, `numpy`, `scikit-learn`, `xgboost`, `shap`, `networkx`, `python-louvain`, `obonet`, `requests`, `tenacity`, `pydantic`, `sqlalchemy`, `alembic`, `psycopg[binary]`, `fastapi`, `uvicorn`, `httpx`, `pytest`, `python-dotenv`, `argon2-cffi`, `pyarrow`.
+→ Check: `python -c "import xgboost, shap, networkx, community"` succeeds.
+
+**A5.** Try to install an embedding library: `karateclub`. **(verify)** It has had dependency-pinning problems with newer Python and NumPy versions. If it will not install cleanly, use the standalone `node2vec` package, or implement biased random walks yourself and train word vectors on them with `gensim`. Record the choice in `DECISIONS.md`. → Check: you can embed a 10-node toy graph and get a vector per node.
+
+**A6.** Freeze dependencies with `pip freeze > requirements.txt` and record the Python version in `DECISIONS.md`. → Check: a fresh virtual environment reproduces the install from the file.
+
+**A7.** Create `.env.example` (committed) and `.env` (not committed) with: main database URL, node A and B database URLs, `GENOME_BUILD`, `GLOBAL_SEED`, `K_MIN_BUCKET`, and any API keys. → Check: `.env` is ignored by git.
+
+**A8.** Write `docker-compose.yml` with three PostgreSQL services: `db_main`, `db_node_a`, `db_node_b`, each with its own named volume and its own port. → Check: `docker compose up -d` starts all three; `docker compose ps` shows them healthy.
+
+**A9.** Write `src/four/core/db.py`: one function that builds a SQLAlchemy engine from a named URL, with sensible pool settings. → Check: a script runs `SELECT 1` against all three databases.
+
+**A10.** Initialise Alembic, point it at `db_main`, and create migration 0001 containing Section 2.2 to 2.4 (schemas and tables). → Check: `alembic upgrade head` succeeds; `\dt ref.*`, `\dt syn_truth.*` list the tables.
+
+**A11.** Create migration 0002 with the roles and grants from Section 2.1. Test the key guarantee: connect as `four_pipeline` and confirm `SELECT * FROM syn_truth.ground_truth` fails with a permission error. → Check: that query is denied; `\dp` shows the grants.
+
+**A12.** Write `config/settings.py` loading `.env` and exposing constants: `GENOME_BUILD`, `GLOBAL_SEED`, paths, `K_MIN_BUCKET`, API hosts chosen by build (GRCh38 → `rest.ensembl.org`, GRCh37 → `grch37.rest.ensembl.org`). → Check: changing `GENOME_BUILD` in `.env` changes the host.
+
+**A13.** Write `src/four/core/seeds.py` with `set_seed(seed)` that seeds Python, NumPy, and returns a `numpy.random.Generator`. → Check: two calls with the same seed produce identical random numbers.
+
+**A14.** Write `src/four/core/contracts.py` with Pydantic models: `Variant`, `PatientProfile`, `VariantScore`, `DiseaseRanking`, `QueryRequest` (extra fields forbidden), `MatchResponse`. → Check: `pytest tests/test_contracts.py` passes valid examples and rejects invalid ones (bad build, malformed HPO ID, extra field).
+
+**A15.** Write `src/four/core/tracker.py` with `ExperimentTracker` that inserts into `exp.run` and `exp.metric`, saves figures to `reports/`, and records git commit and seed. → Check: one dummy run produces rows in both tables.
+
+**A16.** Create the Makefile with targets: `db-up`, `db-down`, `migrate`, `test`, and placeholders for later targets. Create `docs/DATA_VERSIONS.md` and `docs/ai_use_log.md`. → Check: `make db-up migrate test` runs end to end.
+
+**Phase A final check:** a new clone plus `make db-up migrate test` works with no manual steps.
+
+---
+
+## 4. Phase B: Reference data ingestion
+
+> **Gate:** do not download *project* data until ethics approval is in hand. Learning-sprint downloads are a separate matter; ask your supervisor.
+
+**B1.** Download and freeze the raw files into `data/raw/`: the ClinVar VCF for your chosen build (plus its index), `hp.obo`, and the two Orphadata files (disease-to-HPO annotations and disease-to-gene associations; the product file names are usually `en_product4.xml` and `en_product6.xml` **(verify)**). For each file, compute SHA-256 and insert a row into `ref.data_version` and into `docs/DATA_VERSIONS.md`. Make the files read-only. → Check: re-hashing a file matches the stored hash.
+
+**B2.** Write `ingest/clinvar.py`:
+1. Stream the gzip file line by line; skip lines beginning with `#`.
+2. Split tab-separated fields; split `INFO` on `;` then on the first `=`.
+3. Build `variant_key = f"{build}:{chrom}:{pos}:{ref}>{alt}"`. Keep the chromosome name exactly as the file writes it and never mix naming styles (`1` vs `chr1`).
+4. Assert one ALT allele per line; if a comma appears, log and skip.
+5. Extract `GENEINFO` (symbols precede a colon; several genes are separated by `|`). If more than one gene, set `gene_symbol` to NULL and exclude from the training pool, logging the count.
+6. Normalise `CLNSIG`: label 1 for Pathogenic, Likely_pathogenic, Pathogenic/Likely_pathogenic; label 0 for Benign, Likely_benign, Benign/Likely_benign; everything else NULL. Names differ between ClinVar releases (for example the "conflicting" wording), so list the distinct values in your file first **(verify)**.
+7. Convert `CLNREVSTAT` to a star rank: practice guideline 4, expert panel 3, multiple submitters no conflicts 2, single submitter 1, everything else 0. Add a column `review_stars SMALLINT` through migration 0003.
+8. `ORIGIN` is a sum of bit flags **(verify in the VCF header)**. Germline means `origin & 1`, tested bitwise, never by equality.
+9. Insert in batches of about 10,000 using `COPY` or batched inserts; make the loader idempotent (truncate and reload, or upsert).
+→ Check: row counts by `clnsig`; no NULL chromosome or position; a hand-picked list of ten known variants is present with the expected label.
+
+> Note: the earlier glossary snippet that compared `origin == '2'` assumed single values. Use the bitwise test above.
+
+**B3.** Write `ingest/hpo.py` with `obonet`:
+1. Read the `.obo` into a graph. In this graph edges run **child to parent**, so ontology ancestors correspond to `networkx` *descendants* **(verify with a toy case before trusting it)**.
+2. Insert every term into `ref.hpo_term`, setting `is_obsolete` from the file.
+3. Insert `alt_id` entries into `ref.hpo_alt_id`.
+4. Insert `is_a` edges into `ref.hpo_edge`.
+5. Assert the graph is acyclic and that the root term exists.
+→ Check: term count is in the expected tens of thousands; a diamond example (a term with two parents) returns both parents; a known term returns a plausible ancestor chain up to the root.
+
+**B4.** Write `ingest/orphanet.py`:
+1. Parse the XML incrementally (`iterparse`) to keep memory low.
+2. Decide which disorder levels to keep (for example drop pure "group of disorders" entries and keep disorders and subtypes) after looking at how they appear in the file **(verify)**.
+3. For each disease, read its HPO associations and frequency label. Drop associations labelled as excluded (0%).
+4. Resolve each HPO ID through `ref.hpo_alt_id`; map obsolete IDs to their replacement if the file provides one, otherwise drop and log.
+5. Insert into `ref.disease`, `ref.disease_term`.
+6. Parse the gene file; insert gene symbols into `ref.gene` and links into `ref.disease_gene`.
+→ Check: a **drop log** with counts (annotations dropped for excluded frequency, unknown IDs, obsolete IDs); every `disease_term` row has a valid FK.
+
+**B5.** Reconcile gene symbols between ClinVar and Orphanet: list genes present in one and not the other; for obvious alias mismatches, build a small manual alias table (stretch: an HGNC alias file). → Check: the fraction of Orphanet genes found in ClinVar is reported in the results log.
+
+**B6.** Write `scripts/integrity_checks.sql` and run it: foreign-key orphans (expect zero), per-table counts, diseases with no terms, diseases with no genes, terms with no parents other than the root. → Check: all checks are written to `exp` as a run named `E0_integrity`.
+
+**Phase B final check:** `make ingest` rebuilds the `ref` tables from `data/raw` in one command, and the integrity run is clean.
+
+---
+
+## 5. Phase C: Component 1, variant pathogenicity model
+
+**C1.** Produce the **attrition table** with SQL: all variants; germline only; single-gene only; single-nucleotide only (decide scope: single-nucleotide first); P/LP/B/LB only; then counts for review floors 1, 2, and 3 stars, per class. → Check: a table saved to the results log with per-class counts at each step.
+
+**C2.** Choose the review floor: the strictest that still leaves enough variants in both classes for stable gene-grouped CV. Write it in `DECISIONS.md` (D10). Set `ref.variant.label` and `in_pool` accordingly. → Check: `in_pool` count matches the attrition table row you chose.
+
+**C3.** Hold out final-test genes: with the global seed, select about 20% of genes in the pool as the **final test set**; mark their variants `fold_id = 99`. Split the remaining genes with `StratifiedGroupKFold` (5 folds, grouped by gene, shuffled with the seed) and store `fold_id` 0-4. → Check: no gene appears in more than one fold or in both dev and test; class proportions per fold are similar.
+
+**C4.** **Annotation audit.** Send about 20 pool variants through VEP using the **host that matches your build**. Save the raw JSON in `data/processed/vep_probe/`. Fill a table: for each wanted field (consequence, impact, SIFT, PolyPhen, protein position, amino acids, conservation, gnomAD frequency, domains), is it returned? One third-party client reports CADD and dbNSFP are not enabled on the public REST server **(verify)**. → Check: your feature list is rewritten to match reality, in `DECISIONS.md`.
+
+**C5.** Write `variant/annotate_vep.py`:
+1. Build the request strings in the format required by the POST region endpoint **(verify exact syntax in the VEP REST docs)**.
+2. Send batches no larger than the documented limit (start at 50-100 to stay clear of timeouts).
+3. Enable the options you found available in C4.
+4. Choose **one deterministic transcript per variant**: the canonical one if present, otherwise the most severe consequence; record the rule.
+5. Parse each response into one row matching `ref.variant_annotation`.
+6. Wrap every HTTP call in retry with exponential backoff (via `tenacity`); treat 429 and timeouts as retryable and "not found" as permanent.
+→ Check: unit tests with mocked HTTP responses for success, 429, timeout, and not-found.
+
+**C6.** Write the resumable job: before each batch, skip variants already present with `status='ok'`; commit to the database after every batch; write a failure row with a reason from a fixed list (`not_found`, `no_transcript`, `parse_error`, `timeout_exhausted`). → Check: start a run, kill it halfway, restart, and confirm the final table equals an uninterrupted run.
+
+**C7.** Run the annotation over the pool in chunks of a few thousand. After each chunk, query the failure table by reason. → Check: failures are explained row by row; the total failure fraction is in the results log. Do not proceed if more than a small fraction of failures are unexplained.
+
+**C8.** UniProt step:
+1. For each distinct pool gene, find the reviewed human accession by exact gene-name match; log genes with zero or several matches; store in `ref.gene.uniprot_accession`.
+2. Fetch each accession's domain and region features once; store in `ref.protein_domain`.
+3. **Check numbering consistency:** the protein position VEP reports is relative to an Ensembl transcript, which may not match UniProt's canonical isoform. For a sample, compare VEP's reference amino acid with the UniProt sequence at that position. If the mismatch rate is high, drop the UniProt-based `in_domain` feature and use the domain information VEP itself returns.
+4. Compute `in_domain` for each annotated variant.
+→ Check: a mismatch-rate figure in the results log and a decision recorded.
+
+**C9.** Allele frequency: check whether VEP's output already contains gnomAD frequencies for your variants; if not, query the gnomAD GraphQL endpoint with delays between calls, one variant at a time (no batch support). Store `gnomad_af`; set `af_missing = TRUE` where absent. → Check: share of variants with missing AF, split by label.
+
+**C10.** Build the feature table (`variant/features.py`):
+1. Columns: log-transformed AF (with a small constant), `af_missing`, consequence (one-hot), impact, SIFT, PolyPhen, protein position (relative to protein length if available), `in_domain`, conservation (if returned), and any other fields confirmed in C4.
+2. Leave NaN as NaN (XGBoost handles it); impute only inside the logistic baseline's pipeline.
+3. **Exclude gene identity from the features.** Keep gene only as the group key.
+4. Write the table to Parquet with a schema file and a version string.
+→ Check: a test asserts that no column derived from the gene symbol exists in the feature list.
+
+**C11.** Baselines (`variant/models.py`): (a) frequency-only rule with a threshold chosen on dev folds; (b) logistic regression with imputation and scaling in a pipeline; (c) XGBoost (`tree_method="hist"`, `scale_pos_weight` for imbalance, `eval_metric` set to average precision). All implement `fit` and `predict_proba`. → Check: each trains on a toy sample and returns probabilities in [0, 1].
+
+**C12.** Grouped cross-validation on the dev folds: for each model, produce **out-of-fold** predictions for every dev variant. Compute PR-AUC, ROC-AUC, per-class precision and recall for each fold, plus pooled; report mean and spread. Slice by consequence, with **missense-only as the headline**. → Check: results written to `exp.metric` as experiment E3.
+
+**C13.** Leakage contrast (E2): train the same XGBoost with ordinary stratified K-fold (random split) on the same dev variants; record both AUCs and the gap. → Check: E2 rows exist; a one-line interpretation is written *before* you look at the numbers (rule 1).
+
+**C14.** Hyperparameter search: a small grid (tree depth, learning rate, number of trees, minimum child weight, subsample), scored by PR-AUC under an **inner** gene-grouped CV on dev genes only. Never touch `fold_id = 99`. → Check: the chosen settings and the full grid are logged.
+
+**C15.** Calibration: fit isotonic regression and Platt scaling (logistic regression on the raw score) on the dev out-of-fold predictions. Evaluate both on the **final-test genes**: Brier score and a reliability diagram with 10 bins (merge bins with too few points). Pick one and justify it. → Check: E4 figures saved; the chosen calibrator is recorded.
+
+**C16.** Threshold: choose an operating point on dev out-of-fold predictions (for example maximum F1, or a target precision); evaluate it **once** on the final-test genes; write one sentence of justification. → Check: threshold, precision, and recall on test genes recorded.
+
+**C17.** Final model: train on all dev variants with the chosen settings; predict the final-test genes; produce the honest score table: for every labelled variant, store in `ref.variant_oof_score` the prediction from a model that did **not** train on its gene (dev variants from their fold models, test variants from the final model), with raw and calibrated values. → Check: row count equals the number of labelled pool variants; spot check that a variant's score came from a model excluding its gene.
+
+**C18.** Ablation and explanation (E5): remove one feature group at a time (frequency, consequence, domain, conservation, SIFT/PolyPhen) and re-run grouped CV; compute SHAP values for the final model and inspect the top features. → Check: if one feature dominates implausibly, investigate leakage before continuing.
+
+**C19.** Save artifacts: the XGBoost model in its native format, the calibrator, the feature list, and a JSON metadata file; compute a hash; insert a row into `models.model_version`. → Check: loading the artifact and re-scoring a small set reproduces the stored values.
+
+**C20.** Implement `variant/scorer.py` with `score_variants(variants)`:
+1. For each variant, look up the annotation table; if absent, annotate live (respecting cache and retry).
+2. Build features in the exact saved column order.
+3. Predict, then calibrate.
+4. Return a `VariantScore`; if annotation failed, return `p_pathogenic = None` and a status such as `failed:no_transcript`. Never guess.
+→ Check: unit test with mocked annotation.
+
+**C21.** Write the command line entry `python -m four.variant.score --vcf case.vcf --out scores.tsv` including a VCF reader for patient files that asserts the header's build equals `GENOME_BUILD`. → Check: scoring a held-out VCF produces a table.
+
+**C22.** Tests: label mapping; bitwise ORIGIN; region-string builder; annotator resume; a golden set of about 50 variants whose scores must fall in expected ranges; and a static test that `four.variant` imports nothing from `four.phenotype`. → Check: `pytest tests/variant` is green.
+
+**Phase C final check:** `make train-variant` regenerates all variant artifacts from the database, and the CLI scores a VCF without touching any HPO or Orphanet table.
+
+---
+
+## 6. Phase D: Component 2, phenotype similarity
+
+**D1.** Write `phenotype/graph.py`: load `ref.hpo_term` and `ref.hpo_edge` into memory (a dict of parents is enough); implement `ancestors(term)` including the term itself, with memoisation; implement `replace_obsolete(term)` using `ref.hpo_alt_id`. → Check: unit test on a hand-built diamond DAG.
+
+**D2.** Precompute the ancestor set for every term once and keep it in a dict. → Check: the build runs in seconds to minutes; memory use is reasonable.
+
+**D3.** Information content: for each disease, take the union of ancestors of its annotated terms; for each term `t`, count `n(t)` = number of diseases whose union contains `t`; let `N` be the number of diseases; `p(t) = n(t) / N`; `IC(t) = -ln p(t)`. For terms with `n(t) = 0`, use a smoothed value (for example `p = 1 / (N + 1)`) and record the rule. → Check: the root's IC is near zero; very specific terms have higher IC; the IC table is saved.
+
+**D4.** Resnik: the highest IC among common ancestors of two terms. Lin: `2 * IC(MICA) / (IC(a) + IC(b))`, with a defined value when the denominator is zero. Implement both yourself. → Check: self-similarity is maximal; symmetry holds; a unit test confirms a known sibling pair scores higher than an unrelated pair.
+
+**D5.** Lift to term sets with **best-match average**: for sets A and B, average over `a in A` of the best similarity to any `b in B`, average the reverse direction, and take the mean of the two. → Check: identical sets score at the maximum.
+
+**D6.** Efficient ranking: term similarity is symmetric, so for each query term compute its similarity to every term used in any disease annotation **once**, then each disease's score is a lookup. → Check: one query against all diseases completes in a reasonable time; cache hit rates logged.
+
+**D7.** `rank_diseases(hpo_terms, k, method)`: normalise the query (replace obsolete, drop unknown, log drops), compute scores, return the top `k` as `DiseaseRanking`. → Check: querying with one disease's own terms returns that disease first.
+
+**D8.** Perturbation suite: term dropout at rate `r`; parent substitution (replace a term with a random ancestor up to a maximum depth) at rate `s`; distractor terms drawn from other diseases. All take a seeded generator. → Check: measured rates match configured rates within tolerance.
+
+**D9.** Benchmark harness: for each noise level and seed, perturb each evaluation disease's terms, rank, and record the rank of the true disease; compute top-1, top-5, top-10 recall and MRR. → Check: results for Resnik and Lin written to `exp.metric` as E6 (first half).
+
+**D10.** node2vec graph and hold-out: build an undirected graph from `is_a` edges; optionally add disease nodes connected to their terms. **Split diseases** into a graph-building set and an evaluation set; any disease-term edges for evaluation diseases are *excluded* from the graph. Relabel nodes to consecutive integers if your library requires it and keep the mapping. → Check: a test confirms no evaluation disease node exists in the graph used for embedding.
+
+**D11.** Train node2vec (CPU): choose dimensions, walk length, walks per node, `p`, `q`; tune on a **validation** split of diseases, not the evaluation set; train with several seeds. Store the vectors in `ref.hpo_embedding` with a `model_id`. → Check: nearby terms (parent and child, siblings) have higher cosine similarity than random pairs.
+
+**D12.** Embedding ranking: disease and query vectors are the mean (or IC-weighted mean) of their term vectors; similarity is cosine. → Check: the same harness as D9 runs with `method="node2vec"`.
+
+**D13.** Head-to-head (E6): Resnik-BMA, Lin-BMA, node2vec (HPO only), node2vec (HPO plus disease edges, held out), across noise levels, with spread over seeds. Also E7 (sensitivity to `p`, `q`, dimensions). → Check: a table and curves saved; the interpretation of the winner is written down, including if Resnik/Lin wins.
+
+**D14.** Package: a single entry point `similarity(set_a, set_b, method)` and a command line for ranking from a JSON file of HPO IDs. → Check: `pytest tests/phenotype` is green and the package imports nothing from `four.variant`.
+
+**Phase D final check:** a JSON of HPO IDs yields a ranked disease list through the CLI, with no variant data present.
+
+---
+
+## 7. Phase E: Component 3, synthetic patient generator
+
+**E1.** Move the HPO graph code into `core/hpo_graph.py` so both the generator and Component 2 can import it without depending on each other. → Check: `four.synthetic` imports nothing from `four.phenotype`.
+
+**E2.** Build the **eligible disease table** with SQL: diseases that have at least one gene in `ref.disease_gene`, at least a minimum number of annotated terms (start with 3), and at least one **pathogenic** variant (label 1) in one of those genes that has a row in `ref.variant_oof_score`. Log how many diseases are lost at each condition. → Check: attrition counts in the results log; a final count of eligible diseases.
+
+**E3.** Choose the distribution of terms per patient (for example a truncated discrete distribution with a modest median; published work suggests gains flatten beyond about five terms). Record it as a parameter. If a disease has fewer annotated terms, take them all. → Check: sampled counts match the configured distribution in a test.
+
+**E4.** Sample archetype terms with weights from the frequency labels (assign fixed weights, for example higher for "obligate" and "very frequent", lower for "occasional" and "very rare"; write the mapping in config). → Check: over many samples, term inclusion rates follow the weights.
+
+**E5.** Implement the three noise models with a seeded generator:
+1. **Dropout:** remove each term with probability `r`, always keeping at least one.
+2. **Parent substitution:** with probability `s`, replace a term with a random ancestor at most `d` levels up, never the root or the very top-level categories.
+3. **Distractors:** add `m` terms drawn from *other* diseases' annotations, skipping duplicates.
+Record each term's origin (archetype, parent-substituted, distractor). → Check: measured rates match configured rates within tolerance.
+
+**E6.** Variant sampling: one **causal** variant drawn from labelled pathogenic variants in the disease's gene(s); `b` **background** variants drawn from labelled benign variants in other genes. Draw only from variants that have an out-of-fold score (E2). Record each role. State the limit plainly: a real exome has far more background variants than your `b`, so include an experiment that raises `b` to test robustness. → Check: every sampled variant exists in `ref.variant_oof_score`.
+
+**E7.** Overlap selector: compute Jaccard overlap between diseases on their **ancestor-propagated** term sets; list the most-overlapping pairs; for "hard" and "adversarial" presets, include both members of such pairs in the cohort. → Check: the top pairs look medically related when you read them.
+
+**E8.** Write presets as configuration files (easy, medium, hard, adversarial) holding `r`, `s`, `d`, `m`, `b`, and the overlap flag. → Check: the files load into a validated model.
+
+**E9.** Cohort builder: for each (cohort seed, disease, patient index) derive its own sub-seed with NumPy's `SeedSequence`, so adding diseases does not change existing patients. Write one transaction per cohort: `syn.cohort`, `syn.patient`, `syn.patient_term`, `syn.patient_variant`, and the truth tables `syn_truth.ground_truth`, `syn_truth.term_origin`, `syn_truth.variant_role`. → Check: running twice with the same seed yields byte-identical content.
+
+**E10.** Create **separate cohorts** for development (tuning thresholds and weights) and test (final reporting) using different seeds; never reuse a cohort across roles. → Check: cohort IDs and roles recorded in `DECISIONS.md`.
+
+**E11.** Accessors: `load_patients(cohort_id)` connects as `four_pipeline` and returns `PatientProfile` objects; `load_truth(cohort_id)` connects as `four_evaluator` and is imported only in evaluation code. → Check: calling `load_truth` with the pipeline role raises a permission error.
+
+**E12.** Generator validator (experiment E8): schema validity, measured perturbation rates, no empty patients, no duplicate terms, distribution of terms per patient, class balance of diseases. → Check: a validation report saved with the cohort.
+
+**E13.** Tests: determinism, rates, schema, privilege separation, and absence of truth fields in `syn.*`. → Check: `pytest tests/synthetic` is green.
+
+**Phase E final check:** `make gen-cohort PRESET=hard SEED=...` creates a cohort of the requested size, passes the validator, and the pipeline role cannot read the truth.
+
+---
+
+## 8. Phase F: Component 4, syndrome discovery
+
+**F1.** Define the `SimilarityProvider` interface (`similarity_matrix(patients) -> matrix`). Implement: (a) Jaccard on raw term sets (the stub); (b) Resnik-BMA, computed by first building a term-by-term similarity matrix **only for terms present in the cohort**, then applying best-match average with index arrays; (c) embedding similarity (mean vector, cosine, as a normalised dot product). → Check: all three return symmetric matrices with a maximal diagonal.
+
+**F2.** Graph builders: k-nearest-neighbour (start with a modest `k`, tune on the dev cohort) and threshold. Symmetrise edges, drop self-loops, store similarity as edge weight, keep the graph sparse. → Check: graph has one node per patient; degree distribution logged.
+
+**F3.** Louvain through `community.best_partition(graph, weight="weight", resolution=..., random_state=seed)`; return labels. → Check: on a planted-partition toy graph, recovered communities match the planted ones (ARI close to 1).
+
+**F4.** Evaluation against truth (evaluator role only): `adjusted_rand_score` and `normalized_mutual_info_score` between predicted labels and true disease codes. → Check: a function returning both metrics for a cohort and a similarity type.
+
+**F5.** Noise sweep (E9): for each preset, each similarity provider, and at least five seeds, build the graph, cluster, and score. Plot ARI and NMI against noise (order presets by difficulty). → Check: curves saved; the point where recovery collapses is identified.
+
+**F6.** Stability and connectivity (E10): run the same graph with about twenty seeds; compute the mean pairwise ARI between partitions; for each community, test whether the subgraph it induces is connected and report the disconnected fraction; if it is non-trivial, split communities by connected component. → Check: both numbers logged.
+
+**F7.** Cohesion: the mean pairwise similarity inside each cluster. Consensus terms: those present in at least a chosen fraction of members. → Check: a unit test on a hand-built cluster.
+
+**F8.** Novelty scorer: compare each cluster's consensus term set with every reference disease by best-match average; `best_known_match` is the maximum. Flag a cluster as novel when it falls below a threshold `tau`, chosen on the **dev cohort** so that clusters of known diseases are mostly not flagged. → Check: `tau` recorded with its tuning curve.
+
+**F9.** Hold-out novelty test (E11): choose several diseases to hide. For each hidden disease, remove it from the reference set used by the novelty scorer (and recompute information content without it so the reference is honest), generate a cohort that still contains its patients, cluster, and measure: (a) do the hidden disease's patients end up mostly in one cluster, (b) is that cluster flagged novel, (c) how many clusters of *known* diseases were wrongly flagged. Repeat across many hidden diseases and report rates. → Check: a table of rates with spread.
+
+**F10.** Tests: toy graph recovery, determinism per seed, runs with the Jaccard stub and no trained models, and no import from the variant package. → Check: `pytest tests/clustering` is green.
+
+**Phase F final check:** one command clusters a cohort and prints clusters with cohesion and novelty flags; the recovery curve and novelty rates exist.
+
+---
+
+## 9. Phase G: Component 5, federated matching
+
+**G1.** Write `docs/THREAT_MODEL.md` first: adversary (a partner with legitimate query access), goals (decide whether a specific person is in the registry; reconstruct content through many queries), assets, assumptions (honest-but-curious partner; nodes are not compromised), out of scope (network eavesdropping, a malicious node operator), and the mitigations you will test. → Check: your supervisor can read it and know exactly what is and is not claimed.
+
+**G2.** Schemas: `QueryRequest` with extra fields forbidden, a maximum number of terms, HPO IDs matching a strict pattern, gene symbols matching a strict pattern, and an allow-listed `requester_id`; `MatchResponse` containing only `score_bin`. → Check: malformed and oversized payloads are rejected with a 422-class error and never reach scoring.
+
+**G3.** Node service skeleton with `/health` and `/query`, loading its own database. → Check: both nodes start from the same code with different configuration.
+
+**G4.** Scorer interface and a stub: the maximum Jaccard overlap between the query's terms and any registry profile's terms. → Check: unit tests on tiny registries.
+
+**G5.** Populate registries: split a cohort into registry A and registry B, making some diseases present in both and some in only one. Also reserve **target sets** for the attack: patients who are in a registry (members) and patients who are not (non-members), drawn from the same disease distribution so inference is not trivial. → Check: a table of how many members and non-members exist per node.
+
+**G6.** Mitigations, each toggled by configuration:
+1. **Binning:** map the raw score into four bands using thresholds chosen on the dev cohort.
+2. **Noise:** add noise before binning. Make the noise **deterministic per (requester, query hash)** by seeding from a keyed hash, so repeating the same query returns the same answer and the attacker cannot average the noise away.
+3. **Query budget:** count queries per requester per window with a transactional upsert; return 429 when over the limit.
+4. **Audit log:** record requester, a hash of the query (never its content), outcome, and band.
+→ Check: tests for each mitigation, including the "same query, same answer" property.
+
+**G7.** Containers: one service plus one database per node in Docker Compose, on a private network; the requester client reaches them over HTTP. → Check: `docker compose up` brings up both nodes and the client can query each.
+
+**G8.** Requester client: query all nodes, handle timeouts and partial failures by returning a per-node status instead of raising. → Check: stopping one node yields results from the other plus an explicit "unavailable" entry.
+
+**G9.** Plug in the real scorer (phenotype similarity from Component 2, optionally with gene overlap). Mitigations are applied **after** scoring, never inside it. → Check: results on a small known case are sensible; latency per query logged against registry size.
+
+**G10.** Attack simulator (E12): for each target (member or non-member), the attacker knows the target's full term set and sends the exact query plus several slightly perturbed variants (for example, one term removed each time), within the allowed budget. Turn the returned bands into a numeric score and use it to guess membership; compute the **attack AUC** over many members and non-members. Run with: no mitigation (a raw-score mode that exists only in the experiment harness and not in the service), binning only, noise only, both, and varying budgets. → Check: a table of attack AUC per configuration.
+
+**G11.** Utility (E13): legitimate requests using patients of a disease that exists in the registry but who are not themselves in it; measure whether the node signals a useful band (recall of "holds a similar patient"). Report the privacy-utility trade-off against attack AUC. → Check: one table combining attack AUC and utility per configuration.
+
+**G12.** Failure tests: node down, slow node, malformed JSON, oversized lists, repeated 429s, clock edges of the budget window. → Check: `pytest tests/federation` is green with the stub and with the real scorer.
+
+**G13.** Write one paragraph in the docs stating that this is federated **matching**, not federated learning, and that the noise is randomisation, not a proven differential-privacy guarantee. → Check: the paragraph is in the threat model and later in the report.
+
+**Phase G final check:** compose starts two nodes; the test suite passes; the attack and utility tables exist.
+
+---
+
+## 10. Phase H: Component 6, integration and service layer
+
+**H1.** Add `gene_symbol` to `ref.variant_annotation` (migration 0004) and fill it from VEP, so real VCF variants that are not in ClinVar can still be mapped to genes. → Check: all annotated variants have a gene or a recorded reason.
+
+**H2.** Bridge functions (`integration/bridge.py`): `gene_of(variant)`, `diseases_of(gene)`, `terms_of(disease)`, each reading `ref`. → Check: ten genes spot-checked by hand against Orphanet.
+
+**H3.** Score source interface with two implementations: `OOFScoreSource` (reads `ref.variant_oof_score`, used for all experiments) and `LiveScoreSource` (calls the variant scorer, used for real input). The experiment harness must **assert** it is using the out-of-fold source. → Check: a test fails if a synthetic cohort is scored by the live model.
+
+**H4.** Evidence functions: `V_d` is the highest calibrated pathogenicity among the patient's variants in genes linked to disease `d` (zero if none); `P_d` is phenotype similarity to `d`, normalised across all diseases (percentile rank). → Check: unit tests on hand-built patients.
+
+**H5.** Ranking strategies behind one interface: **filter-then-rank** (keep diseases with variant evidence above a threshold, rank by `P_d`; if no variants, rank all by `P_d`) and **weighted fusion** (`w_v * V_d + w_p * P_d`). Tune weights on the **dev cohort** by grid search on MRR. → Check: strategies return identical output formats.
+
+**H6.** Explanation builder: for each of the top diseases, list the contributing variant (with its top model features), the HPO terms shared with the disease, and the disease terms the patient lacks. → Check: explanations render for a known case.
+
+**H7.** `DiagnosisService.diagnose(profile)`: validate; run variant scoring and phenotype ranking; bridge; rank; explain. Handle missing information explicitly: variants only, symptoms only, or both; reject if neither. → Check: all three modes work on a test patient.
+
+**H8.** Ablation experiment (E14) on the **test cohort**: phenotype-only, variant-only, filter-then-rank, weighted fusion, across presets and seeds; report top-1, top-5, top-10 and MRR; add a paired bootstrap over patients for the difference between combined and single-source modes. → Check: a results table with confidence intervals.
+
+**H9.** Service layer (FastAPI), no UI: routers for `/variants/score`, `/phenotypes/rank`, `/cohort/cluster`, `/diagnose`, `/federation/query`; strict request models; consistent error format; request logging. → Check: the auto-generated API documentation lists all endpoints.
+
+**H10.** Integration tests using FastAPI's test client against a small seeded database. → Check: each endpoint returns the documented shape; invalid input returns a clear error.
+
+**H11.** Performance sanity: time `/diagnose` for typical inputs; note the slowest step. → Check: timing recorded in the results log.
+
+**Phase H final check:** `POST /diagnose` with a synthetic patient returns a ranked list with explanations, and the ablation table exists.
