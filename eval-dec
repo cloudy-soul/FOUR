@@ -33,3 +33,157 @@ The passing suite includes host selection, seed reproducibility and a
 Node2Vec smoke test (10 nodes, 8 finite coordinates per node). Embedding
 quality on HPO and variant prediction have not yet been evaluated.
 Keep this as the first baseline. No earlier comparable measurement exists.
+
+## 2027-01-02 11:26:17 UTC — A14 strict Pydantic contracts for scoring, ranking and matching
+Pytest exit 0 — 56 passed in 8.39s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+evaluate.py SHA-256 bfde14033a87f8457d2c7b11f5572e9df8103e89c26bad431b7ffb3a05ea0792
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+
+A14 contract evaluation — All 13 valid examples survived JSON round trips,
+all 24 invalid examples raised ValidationError and the wire-format check
+passed. No equivalent A13 contract tests existed. All 18 earlier tests passed.
+Both conditions matched A13 exactly across all reported Jaccard metrics.
+The benchmark exercises the unchanged ranker separately from the contracts.
+Keep these validation rules for local development and reassess request limits
+with the federation service. Schema tests do not establish authentication
+or verify that identifiers exist in the reference database.
+
+## 2027-01-02 11:30:02 UTC — A15 PostgreSQL experiment tracker and recall figure
+Pytest exit 0 — 64 passed in 6.85s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+src/four/phenotype/rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+src/four/core/tracker.py SHA-256 8a527476ac9cc876d958ef982ea13b82fe1550f60c874fd08612c305fd1772f2
+scripts/evaluate.py SHA-256 330c269665a7bbc4811df7723442329c647c14c4e105063674a43339186d0736
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+PostgreSQL run fbcff888-e265-4967-8495-661070133e9d — reports/fbcff888-e265-4967-8495-661070133e9d/recall.svg
+
+A15 verification — All eight tracker tests passed, including rejection of
+non-finite values and unsafe filenames and cleanup on simulated commit failure.
+Read back one run as four_pipeline and matched all 16 metric rows to an
+independent repeat of the benchmark. Verified the Git revision, seed list,
+catalogue checksum and both SVG percentages. PostgreSQL accepted the maximum
+32-bit unsigned seed in a transaction and rollback restored 42.
+All ranking values match A14. Keep automatic tracking enabled for configured
+local runs. This is the first persisted baseline. The working tree contained
+uncommitted changes, so use the recorded hashes alongside the commit ID.
+
+## 2027-01-02 11:51:16 UTC — A16 first-run setup, migrations and repeatable Makefile commands
+Pytest exit 0 — 65 passed in 7.71s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+src/four/phenotype/rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+src/four/core/tracker.py SHA-256 8a527476ac9cc876d958ef982ea13b82fe1550f60c874fd08612c305fd1772f2
+scripts/evaluate.py SHA-256 330c269665a7bbc4811df7723442329c647c14c4e105063674a43339186d0736
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+PostgreSQL run 22f99fba-ce2d-4a60-875c-a1e05c4198f1 — reports/22f99fba-ce2d-4a60-875c-a1e05c4198f1/recall.svg
+
+A16 acceptance — Ran make db-up migrate test on the existing workspace
+and a clean copy of the current non-ignored sources with separate ports,
+empty volumes and no .env, .venv or data directory. Both reached revision
+0002a, passed three connection probes, 65 tests and 805 privilege checks.
+Pytest took 8.97 s locally and 108.11 s on the first isolated run.
+These single timings include different cache states. No speed claim follows.
+The new setup test verifies unique credentials, private permissions and
+unchanged settings on repeat initialisation. All three future targets
+reported unimplemented status. Isolated db-down retained all three volumes.
+The Jaccard results matched A15 exactly. Keep the automated setup.
+The clean copy included uncommitted changes, so remote clone availability
+remains unverified until the changes are committed and published.
+
+## 2027-01-02 12:29:58 UTC — A17 explicit negative findings in PatientProfile
+Pytest exit 0 — 70 passed in 8.94s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+src/four/phenotype/rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+src/four/core/tracker.py SHA-256 8a527476ac9cc876d958ef982ea13b82fe1550f60c874fd08612c305fd1772f2
+scripts/evaluate.py SHA-256 330c269665a7bbc4811df7723442329c647c14c4e105063674a43339186d0736
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+PostgreSQL run 74cebda5-0e45-4b82-9a95-408b71aa5c09 — reports/74cebda5-0e45-4b82-9a95-408b71aa5c09/recall.svg
+
+A17 — Five new contract checks passed, covering omission, JSON round-trip,
+malformed, null, contradictory and exclusion-only inputs. All A16 ranking
+metrics are unchanged. Keep exclusions separate until DSS scoring is built.
+
+## 2027-01-02 12:31:17 UTC — A18-A20 CI, lint and type tooling, Jaccard property checks
+Pytest exit 0 — 74 passed in 14.07s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+src/four/phenotype/rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+src/four/core/tracker.py SHA-256 8a527476ac9cc876d958ef982ea13b82fe1550f60c874fd08612c305fd1772f2
+scripts/evaluate.py SHA-256 330c269665a7bbc4811df7723442329c647c14c4e105063674a43339186d0736
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+PostgreSQL run d9572eb4-9ffe-4ff1-afe9-e6862bb81183 — reports/d9572eb4-9ffe-4ff1-afe9-e6862bb81183/recall.svg
+
+A18–A20 — Four Hypothesis properties passed 100 valid generated examples
+each, checking Jaccard bounds, symmetry, identity, disjointness, duplicate
+and order invariance, and stable ranking against a set-based reference.
+The 74-test evaluation matched A17 on every reported ranking metric.
+Initial Ruff found six import-order issues. Initial mypy found 15 errors in
+six files, including unguarded optional URLs and driver access. The first
+Docker build failed one of 74 tests because .env.example was missing.
+Included the placeholder template, kept private .env files outside the
+image and added three absent or empty login tests before the final run.
+
+## 2027-01-02 12:33:23 UTC — A23 v2 foundation acceptance after type fixes and documentation review
+Pytest exit 0 — 77 passed in 12.20s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+src/four/phenotype/rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+src/four/core/tracker.py SHA-256 8a527476ac9cc876d958ef982ea13b82fe1550f60c874fd08612c305fd1772f2
+scripts/evaluate.py SHA-256 759f9628ee88605f8424a1cc006371b11bcb3a99684c62707bcb50d9ffd6dafc
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+PostgreSQL run 9f4df3f5-68a0-4295-869a-b1ac67997f94 — reports/9f4df3f5-68a0-4295-869a-b1ac67997f94/recall.svg
+
+A21–A23 acceptance — Reviewed the templates against v2 section 6 and
+validated local Markdown links. No formal studies were preregistered or run.
+Ruff passed, mypy passed 40 source files, all 21 imports succeeded and pip
+reported no conflicts. Host and Linux Docker suites each passed 77 tests,
+up from 65 at A16. All three live database probes and 805 privilege checks
+passed at migration 0002a. Both expected permission denials returned 42501.
+The workflow YAML parsed and local commands passed. Hosted Actions execution
+is pending a push or pull request. The score and dataset hashes match A16.
+All reported ranking values remained identical. Keep this baseline for
+regression checks only. Negative findings have no scoring effect yet.
+
+## 2027-01-02 12:36:26 UTC — B1 frozen reference file and registry verification
+Pytest exit 0 — 82 passed in 8.86s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+src/four/phenotype/rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+src/four/core/tracker.py SHA-256 8a527476ac9cc876d958ef982ea13b82fe1550f60c874fd08612c305fd1772f2
+scripts/evaluate.py SHA-256 759f9628ee88605f8424a1cc006371b11bcb3a99684c62707bcb50d9ffd6dafc
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+PostgreSQL run a12c9a9e-4afc-481a-be06-b9739078debc — reports/a12c9a9e-4afc-481a-be06-b9739078debc/recall.svg
+
+B1 — The registry started empty. Two registration passes followed by
+make data-check left five distinct rows matching the read-only files,
+dates, source URLs and SHA-256 values in config/reference.json. Five new
+file checks passed. Ruff and mypy passed. All A23 Jaccard metrics matched.
+The baseline still uses the ten-profile sample.
+
+Full-file checks counted 4,629,229 ClinVar GRCh38 records across 32 contigs,
+verified the publisher MD5 and checked the first indexed chunk on each
+contig. HPO contained 20,606 term blocks and 20,606 unique HP identifiers.
+Product 4 matched the existing XML and contained 4,361 disorders and 116,917
+association elements. Product 6 contained 8,579 association elements across
+4,272 distinct disorder codes, two more disorders than the source page
+listed. Retain the snapshot since its declared and actual counts agree.
+These are raw counts before filtering, deduplication and ontology checks.

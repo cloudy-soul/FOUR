@@ -30,3 +30,11 @@ def build_engine(name: str) -> Engine:
         pool_timeout=10,
         connect_args={"connect_timeout": 5},
     )
+
+
+def required_url(path: Path, key: str) -> str:
+    """Load a specific local login without falling back to another role."""
+    value = dotenv_values(path).get(key)
+    if not value:
+        raise ValueError(f"Missing {key} in {path.name}")
+    return value

@@ -29,3 +29,11 @@ def test_main_rejects_admin(monkeypatch):
     monkeypatch.setenv("MAIN_DATABASE_URL", "postgresql+psycopg://postgres@localhost/four")
     with pytest.raises(ValueError, match="four_pipeline"):
         db.build_engine("main")
+
+
+@pytest.mark.parametrize("line", ["", "MAIN_DATABASE_URL", "MAIN_DATABASE_URL="])
+def test_required_url_rejects_missing_or_empty(tmp_path, line):
+    path = tmp_path / ".env.pipeline"
+    path.write_text(line)
+    with pytest.raises(ValueError, match="Missing MAIN_DATABASE_URL"):
+        db.required_url(path, "MAIN_DATABASE_URL")

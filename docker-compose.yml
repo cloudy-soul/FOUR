@@ -12,7 +12,7 @@ services:
     environment:
       POSTGRES_DB: four
       POSTGRES_PASSWORD: ${MAIN_PASSWORD:?Set MAIN_PASSWORD in .env}
-    ports: ["127.0.0.1:55432:5432"]
+    ports: ["127.0.0.1:${MAIN_PORT:-55432}:5432"]
     volumes: ["main_data:/var/lib/postgresql/data"]
 
   db_node_a:
@@ -20,7 +20,7 @@ services:
     environment:
       POSTGRES_DB: four_node_a
       POSTGRES_PASSWORD: ${NODE_A_PASSWORD:?Set NODE_A_PASSWORD in .env}
-    ports: ["127.0.0.1:55433:5432"]
+    ports: ["127.0.0.1:${NODE_A_PORT:-55433}:5432"]
     volumes: ["node_a_data:/var/lib/postgresql/data"]
 
   db_node_b:
@@ -28,7 +28,7 @@ services:
     environment:
       POSTGRES_DB: four_node_b
       POSTGRES_PASSWORD: ${NODE_B_PASSWORD:?Set NODE_B_PASSWORD in .env}
-    ports: ["127.0.0.1:55434:5432"]
+    ports: ["127.0.0.1:${NODE_B_PORT:-55434}:5432"]
     volumes: ["node_b_data:/var/lib/postgresql/data"]
 
 volumes:

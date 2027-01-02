@@ -1,9 +1,8 @@
 """Run FOUR migrations against the main PostgreSQL database."""
 from alembic import context
-
-from dotenv import dotenv_values
 from sqlalchemy import create_engine
-from four.core.db import ENV_FILE
+
+from four.core.db import ENV_FILE, required_url
 
 
 def run_migrations(connection=None):
@@ -15,7 +14,7 @@ def run_migrations(connection=None):
 if context.is_offline_mode():
     run_migrations()
 else:
-    engine = create_engine(dotenv_values(ENV_FILE)["BOOTSTRAP_DATABASE_URL"])
+    engine = create_engine(required_url(ENV_FILE, "BOOTSTRAP_DATABASE_URL"))
     try:
         with engine.begin() as connection:
             if connection.exec_driver_sql("SELECT current_database()").scalar_one() != "four":

@@ -25,3 +25,25 @@ A12 — Centralised the raw, processed, catalogue and report paths in config/set
 A13 — Implemented set_seed(seed) in src/four/core/seeds.py to validate the seed before resetting Python's random module and NumPy's legacy stream and returning a fresh NumPy Generator, then verified in tests/test_seeds.py that repeated seeds reproduce all three sequences and different seeds change the output.
 
 Evaluation workflow — Added scripts/evaluate.py and make eval to append test outcomes, file hashes and five-seed Jaccard results to eval-dec, then reproduced the baseline and recorded the ongoing evaluation procedure in AGENTS.md.
+
+A14 — Defined six strict Pydantic contracts in src/four/core/contracts.py for variants, patient profiles, scores, ranked diseases and federated requests and responses, then verified JSON round trips, rejection of malformed data and score-bin-only responses with 38 tests in tests/test_contracts.py and recorded the unchanged five-seed ranking results in eval-dec.
+
+A15 — Added ExperimentTracker in src/four/core/tracker.py, widened exp.run.seed to BIGINT in migration 0002a, and integrated make eval with PostgreSQL and reports/<run_id>/recall.svg, then verified the Git revision, seeds, dataset checksum, all 16 linked metric rows and both plotted percentages against the repeated Jaccard benchmark.
+
+A16 — Added db-up, db-down, migrate and three future targets to the Makefile, automated private first-run configuration with scripts/init_env.py and conditional role provisioning, updated both Phase A reference logs under docs/, and verified make db-up migrate test plus 805 permission checks on both the existing stack and a clean isolated setup without project data.
+
+A17 — Extended PatientProfile in src/four/core/contracts.py with optional hpo_excluded_terms and verified that explicitly absent findings survive JSON round trips while malformed, contradictory and exclusion-only inputs fail validation.
+
+A18 — Added .github/workflows/ci.yml to run local quality checks and disposable database migration and role checks on pushes and pull requests with read-only repository access, then parsed the workflow and exercised its commands locally.
+
+A19 — Configured Ruff and mypy in pyproject.toml, pinned development tools in requirements-dev.txt, and resolved import ordering and type errors including missing database URL handling across the setup, migration and verification scripts.
+
+A20 — Added four Hypothesis properties in tests/test_properties.py and verified 400 generated Jaccard examples with make properties, including stable ties, symmetry, score bounds and independence from repeated findings.
+
+A21 — Added the formal v2 experiment workflow in docs/experiments/README.md and preregistration and results templates in docs/templates/ to document claims, frozen splits, seeds, paired comparisons, uncertainty, Holm correction and negative results.
+
+A22 — Recorded D1–D10 with reasons and pending decisions in docs/DECISIONS.md, documented the prototype sample and its limitations in docs/dataset-orphadata-sample.md, and added reusable dataset and model cards under docs/templates/.
+
+A23 — Ran make ci, database and permission checks, Linux Docker tests and the five-seed regression benchmark, then recorded the final run ID, figure and comparison with A16 in eval-dec.
+
+B1 — Following the user's confirmation of signed ethics approval, acquired the GRCh38 ClinVar VCF and Tabix index, HPO ontology and both Orphadata XML files, froze all five under data/raw/ with SHA-256 values in config/reference.json and docs/DATA_VERSIONS.md, and verified repeatable registration in ref.data_version using make data-register and make data-check.

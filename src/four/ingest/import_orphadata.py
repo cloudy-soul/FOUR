@@ -1,8 +1,9 @@
 import json
 import xml.etree.ElementTree as ET
 
+from config.settings import CATALOGUE_PATH as OUTPUT_PATH
+from config.settings import RAW_DIR
 
-from config.settings import CATALOGUE_PATH as OUTPUT_PATH, RAW_DIR
 XML_PATH = RAW_DIR / "en_product4.xml"
 DISEASE_LIMIT = 10
 

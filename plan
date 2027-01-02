@@ -658,3 +658,331 @@ Record each term's origin (archetype, parent-substituted, distractor). → Check
 **H11.** Performance sanity: time `/diagnose` for typical inputs; note the slowest step. → Check: timing recorded in the results log.
 
 **Phase H final check:** `POST /diagnose` with a synthetic patient returns a ranked list with explanations, and the ablation table exists.
+/////
+///////////////////////////////
+/////
+FOUR: Master Project Guide (v2, chat version)
+
+What changed from v1:
+
+Decision support (DSS) built on a real probabilistic model
+The log-mining detector that defends the federation
+A mathematical layer for the committee
+The family-connection module
+A recruiter-facing packaging plan
+
+Every addition is only impressive if it comes with a claim, an experiment, and a test. Otherwise it's decoration. So everything is tiered, and you can stop at any tier and still have a coherent project. Items marked (verify) come from memory or third-party sources, so check them against the original before you cite them.
+
+1. The project on one page
+
+One sentence: an open, CPU-only research platform that
+
+scores genetic variants with calibrated probabilities,
+reasons over symptoms with an ontology-aware probabilistic model,
+gives clinicians decision support (ranked differentials, uncertainty guarantees, what-if analysis, next-best-question),
+discovers candidate new syndromes,
+lets institutions match patients through a score-only protocol that is attacked, measured, and defended,
+and lets families find each other anonymously.
+
+Seven claimed contributions. Each is paired with an experiment, so none is an unsupported assertion.
+
+#	Contribution	Evidence
+C1	A gene-held-out, calibrated, open variant scorer, with the leakage effect quantified	E2-E7
+C2	A controlled comparison of classical, embedding, and probabilistic phenotype similarity, including a model-misspecification test	E8-E11
+C3	A synthetic-cohort protocol that avoids generator-evaluator circularity	E12, E15
+C4	Clustering evaluation tied to stochastic-block-model detectability theory, plus a novelty hold-out test	E13-E15
+C5	Formal and empirical privacy analysis of score-only federated matching, with an adaptive log-mining defense	E17-E20
+C6	Decision support with distribution-free coverage guarantees and information-theoretic question selection	E21-E24
+C7	Anonymous family connection with quantified re-identification risk	E16
+
+What it is not: a clinical tool, trained on real patients, or federated learning. The novelty is integration plus evaluation rigor, not a new algorithm in each box.
+
+2. Formal framing
+
+Write this in the report's methodology chapter. Precision here is what mathematicians look for.
+
+Objects: diseases 𝒟; HPO terms (𝒯, ≤), a DAG where a ≤ b means "a is a descendant of b"; genes G; variants V. A patient is x = (S, E, W), where S ⊆ 𝒯 are reported terms, E ⊆ 𝒯 are explicitly absent terms (optional), and W ⊆ V are variants.
+T1, variant scoring: f: V → [0,1], calibrated so that P(Y=1 | f=p) = p. Generalization is measured over new genes, so the exchangeable unit is the gene.
+T2, disease ranking: r(x) is a ranking of 𝒟. Metrics are top-k recall and MRR, plotted against a noise parameter.
+T3, syndrome discovery: a partition π of patients; metrics are ARI, NMI, and AMI.
+T4, privacy game: a challenger builds registry R with or without target record r*. An adversary with q queries outputs a bit. Report TPR at fixed low FPR (recommended by Carlini et al., 2022 (verify)) alongside AUC, not accuracy alone.
+T5, sequential diagnosis: choose questions s₁…s_m to minimize the posterior entropy of the disease.
+T6, set-valued prediction: a set Γ_α(x) ⊆ 𝒟 with P(D ∈ Γ_α(x)) ≥ 1−α under exchangeability.
+
+Formal results to state, then verify numerically:
+
+IC monotonicity: IC(child) ≥ IC(parent), because n(child) ≤ n(parent). Use it as a property test.
+Resnik and Lin bounds: Resnik is symmetric and nonnegative; Lin is in [0,1] and equals 1 for identical terms.
+Prior-shift correction (derived in C6): posterior odds = calibrated odds × (π_target / (1−π_target)) ÷ (π_train / (1−π_train)).
+Sensitivity lemma: for score(q,R) = max over r in R of sim(q,r), with sim in [0,1], adding or removing one record changes the score by at most 1.
+Privacy composition: ε-DP composes additively over queries, and post-processing such as binning preserves the guarantee.
+SPRT error control: Wald's boundaries bound the false-alarm and miss rates.
+Conformal coverage: marginal coverage ≥ 1−α under exchangeability.
+Information gain is non-negative, and greedy selection has adaptive-submodularity backing under idealized assumptions (Golovin and Krause) (verify). Say clearly that your model only approximates those assumptions.
+3. Scope tiers
+Tier	Contents
+0: floor (must ship)	Foundation; C1 calibrated variant model; C2 Resnik/Lin vs node2vec; a thin C6 ranking
+1: full	C3 generator; C4 clustering; C5a federation with mitigations and attack; C6 fusion; C7 family module (basic)
+2: committee and recruiter layer	Probabilistic phenotype model; DSS (conformal sets, what-if, next-best-question, abstention); second noise generator G2; SBM detectability comparison; formal privacy game with Laplace variant and accountant; C5b log-mining detector with SPRT and closed-loop defense; family re-identification analysis; subgroup audit; pre-registration; property-based tests; CI; model cards and datasheets
+3: stretch	Sparse Vector Technique DP mechanism plus empirical DP audit; graph-database benchmark; free-text-to-HPO mapper; Leiden; protein-language-model feature; PhenoSS or PhEval external comparison; Venn-Abers calibration
+Out	Real patient data, GPUs, paid services, clinical claims, deployment, federated learning
+
+Rule for every Tier 2-3 item: write a one-line claim, an experiment ID, and a test before building it. If you can't, cut it. Each must be removable without breaking other components.
+
+4. Architecture
+ Public data ──► INGEST ──► PostgreSQL schemas: ref | models | exp | syn | syn_truth | ops | fam
+ (ClinVar, gnomAD,               │
+  HPO, Orphadata,    ┌───────────┼───────────┬──────────────┬─────────────┐
+  VEP, UniProt)     C1 Variant  C2 Phenotype  C3 Generator  C4 Clustering  C7 Family
+                       └──────┬───────┘          │               │           │
+                         C6 Integration + DSS ◄──┴───────────────┴───────────┘
+                              │
+                    C5a Federation nodes (own DB each) ──logs──► C5b Log-mining detector
+                              │                                        │
+                    Service layer (FastAPI) ◄──── closed-loop throttling
+
+Data taxonomy (useful for an information-systems audience):
+
+Type	Examples in FOUR
+Structured	ClinVar tables, Orphanet links, cohort tables, family registry
+Semi-structured	VEP JSON, Orphanet XML, HPO OBO, ClinVar INFO field
+Quasi-structured	Federation audit logs: messy, version-drifting text lines with irregular fields
+Graph	HPO DAG, variant-gene-disease-symptom bridge, patient-similarity graph, family network
+
+Databases: one PostgreSQL server with separate schemas and roles; one PostgreSQL container per simulated institution. syn_truth is unreadable by the scoring role, so "scoring never sees ground truth" is enforced by the database.
+
+5. Components
+C0: Foundation
+Build: one config (genome build, seeds), typed contracts (Pydantic), raw-data versioning with hashes, loaders, experiment tracker writing to exp, Docker Compose, pinned dependencies.
+Maturity signals: CI on every commit (tests, lint, type checks); property-based tests (Hypothesis) for similarity axioms; datasheets for datasets and model cards for models (Gebru et al.; Mitchell et al. (verify)); a DECISIONS.md log.
+Contract additions: PatientProfile gains optional hpo_excluded_terms, needed by the DSS loop.
+C1: Variant pathogenicity model
+MVP:  ClinVar VCF → label policy → VEP+UniProt+gnomAD → features → XGBoost → calibrator → P(pathogenic)
+
+Full design (classes):
+
+LabelPolicy (review floor, attrition report)     Annotator«abstract» ─ VEP / UniProt / Gnomad
+AnnotationJob (cache, retry, resume, failure log) FeatureBuilder (no gene feature)
+StratifiedGroupKFold splitter (by gene) + final-test genes
+Model«interface» ─ FrequencyRule / Logistic / XGBoost
+Calibrator«interface» ─ Isotonic / Platt            ConformalWrapper (Mondrian, class-conditional)
+Evaluator (PR-AUC, Brier, reliability)  ShapExplainer  SubgroupAuditor  VariantScorer  ModelRegistry
+
+Mathematics:
+
+Proper scoring rules: Brier and log-loss are proper. Reliability-diagram ECE depends on binning, so report it with caution.
+Isotonic regression solves a monotone least-squares problem (PAV algorithm). Compare it against Platt. Venn-Abers is a stretch alternative.
+Conformal prediction (split, class-conditional) gives each variant a prediction set {pathogenic, benign, both, neither}. "Both" means abstain. Calibrate on held-out genes. Variants within a gene are correlated, so the guarantee is approximate. Measure coverage across many random gene splits and report its distribution.
+Prior shift: ClinVar's class balance is not the population prevalence. Use the correction in section 2, item 3 before converting probabilities to likelihood ratios.
+Subgroup audit: performance by consequence type, AF-missing vs observed, gene-constraint buckets, and whether the variant appears in non-European gnomAD populations. Discuss ascertainment bias (ClinVar is skewed) as a limitation.
+Practices: report the missense-only headline; use out-of-fold scores for every labelled variant (variant_oof_score); gene is the CV group and never a feature.
+C2: Phenotype similarity
+MVP: HPO + Orphanet → ancestor propagation → IC → Resnik/Lin → best-match average → ranked diseases
+     (+ node2vec branch)
+
+Full design: HPOGraph, AncestorIndex, InformationContent, TermSimilarity«interface» (Resnik, Lin), SetSimilarity (BMA), Node2VecModel, BayesianPhenotypeModel (new), DiseaseRanker, PerturbationSuite, HeldOutSplit, BenchmarkRunner.
+
+Three methods compared under identical noise:
+
+Resnik/Lin + BMA (classical, from scratch).
+node2vec (learned; diseases held out of the graph).
+Tempered naive-Bayes model (new):
+P(t | d) comes from Orphanet frequency bands mapped to probabilities (midpoints: very frequent ≈ 0.9, frequent ≈ 0.55, occasional ≈ 0.17, very rare ≈ 0.025, excluded = 0) (verify the bands in your file), plus a small background rate ε for unannotated terms.
+Imprecise reporting is modelled by letting an ancestor of an annotated term count with probability λ^k for k levels up.
+log P(d | S, E) = log π(d) + (1/T) × Σ log-likelihood terms. Naive Bayes overcounts correlated symptoms, so the temperature T is fit on the dev cohort by minimizing log-loss.
+Explanation comes free: each term's log-likelihood-ratio contribution.
+Metric-property analysis: measure how often BMA similarity violates the triangle inequality when converted to a distance. This tells you which indexing and clustering methods are legitimate.
+Complexity: the term-similarity vector for all annotated terms is O(|Q| · |T_ann| · c), then O(Σ_d |A_d| · |Q|) lookups.
+External baseline (Tier 3): compare against PhenoSS, which is a preprint (verify).
+C3: Synthetic patient generator
+MVP: disease catalogue → sample terms → apply noise → sample variants → patients + hidden truth
+
+Full design: DiseaseCatalog, PhenotypeSampler (frequency-weighted), NoiseModel (dropout, parent substitution, distractors), VariantSampler (causal from out-of-fold-scored labelled variants; background), OverlapSelector, DifficultyPreset, PatientFactory (seeded via SeedSequence), GroundTruthStore, GeneratorValidator.
+
+Two generators: G1 is used for tuning. G2 uses a different mechanism (for example correlated dropout by body system, substitution to siblings instead of ancestors) and is used only in final tests. If methods tuned on G1 still rank well on G2, the result is not an artifact of one noise model. A classifier two-sample test between G1 and G2 outputs confirms they really differ.
+Realism checks: term-count and term-depth distributions compared with Orphanet archetypes. State the limit: no real-patient ground truth exists.
+Leakage rules: truth tables in a separate schema; only out-of-fold-scored variants enter patients; disjoint dev and test cohorts.
+Reuse: the same generator produces the fictional families for C7.
+C4: Syndrome discovery
+MVP: patients → similarity matrix → kNN graph → Louvain → clusters → compare to known diseases → novelty flag
+
+Full design: SimilarityProvider (Jaccard, Resnik, embedding, Bayesian), GraphBuilder (kNN, threshold), CommunityDetector (Louvain; Leiden optional), StabilityAnalyzer, ConnectivityChecker, ClusterEvaluator, NoveltyScorer, HoldOutDiseaseExperiment, NoiseSweep.
+
+Theory anchor: for a symmetric two-group sparse stochastic block model, community recovery is information-theoretically possible only above a threshold. With average degree c, inside-degree c_in, and outside-degree c_out, detectability requires (c_in − c_out)² > 2(c_in + c_out) (Decelle, Krzakala, Moore, Zdeborová, 2011 (verify)). Plot Louvain's recovery on synthetic block models against that threshold, and show your patient graphs' collapse point alongside it.
+Also report: the resolution limit of modularity (Fortunato and Barthélemy), the fraction of disconnected communities (Louvain's known defect; Leiden fixes it), stability across ≥20 seeds, baselines (agglomerative, spectral), and AMI (chance-corrected).
+Novelty hold-out test: hide a disease from the reference set (recomputing IC without it), cluster a cohort containing its patients, and check (a) they co-cluster, (b) the cluster is flagged unmatched, (c) known-disease clusters are not wrongly flagged. Repeat across many hidden diseases.
+C5a: Federated matching (protocol and privacy)
+MVP: Requester ──profile──► Node A / Node B (scorer + registry) ──score band──► Requester
+
+Full design: QueryRequest (extra fields forbidden, strict patterns), MatchResponse (band only), Scorer«interface», Mitigation«interface» (Binning, Noise, LaplaceDP), QueryBudget, PrivacyAccountant, AuditLog, RegistryRepository, NodeService, RequesterClient, AttackSimulator, PrivacyUtilityEvaluator.
+
+Threat model first, with the game from section 2 (T4).
+Attack suite: exact-profile query; one-term-perturbation sweeps; hill-climbing toward the top band; decoy-mixing (an evasive attacker). Report TPR at low FPR, AUC, and TPR − FPR, with confidence intervals.
+Noise design: deterministic per (requester, query hash) using a keyed hash, so repeating a query cannot average the noise away.
+Formal variant (Tier 2):
+By the sensitivity lemma, Laplace noise of scale 1/ε on a raw max-similarity score gives ε-DP per query. Binning is post-processing, and the accountant tracks total ε per requester (basic composition).
+The honest finding to expect: a query that matches exactly one record changes completely if that record is removed, so private answers either need large ε (weak privacy) or lose nearly all utility. Matchmaking for n = 1 is intrinsically hard to make differentially private. This explains why real networks rely on governance and trust as well. State the conclusion and show the frontier.
+Name the noise precisely: heuristic randomization in the basic variant, ε-DP only in the accountant variant.
+Tier 3: the Sparse Vector Technique (AboveThreshold) charges privacy cost only on "match" answers. It is the correct fit for rare matches, but it is notoriously easy to implement wrongly (Lyu, Su and Li, 2017 (verify)), so add an empirical privacy audit.
+C5b: Log-mining detector (quasi-structured data)
+
+Goal: detect probing attackers from the node's audit logs, before enough queries have leaked membership.
+
+Pipeline:
+
+raw log lines (3 deliberately different formats, drift over time)
+ → tolerant parser (regex + fallbacks + quarantine of unparsable lines)
+ → ops.log_event(ts, requester, minhash_sig, outcome, band, latency)
+ → sessionization (gap threshold) → features → detectors → alerts → closed-loop throttling
+Privacy-preserving logs: logs store a keyed MinHash signature of each query's term set instead of the terms. MinHash estimates Jaccard similarity between consecutive queries without storing content, and the key stops dictionary inversion.
+Features per session: query rate; inter-arrival burstiness; near-duplicate ratio; "differs by exactly one term" rate (the perturbation-attack signature); band-escalation pattern; denied-budget events.
+Detectors (compare all three):
+Threshold rules (baseline).
+Isolation Forest on session features.
+Sequential probability ratio test (Wald): per query, the indicator "near-duplicate of previous query" has probability p₀ under benign use and p₁ under attack; boundaries A = (1−β)/α and B = β/(1−α) control false-alarm and miss rates under the model. Realistic benign users also refine queries, so p₀ is not tiny. That is the honest difficulty.
+Evaluation:
+A benign-traffic simulator (clinicians with varied, mostly independent queries plus occasional refinements).
+Attackers from the C5a suite, including adaptive ones that add decoys and delays.
+Metrics: ROC, detection delay in queries, false-positive rate on benign sessions, and privacy loss before detection: the attack AUC achievable using only the queries issued before the flag.
+Closed loop: flagged requesters get throttled or get more noise. Plot the new privacy-utility frontier against the static defenses.
+Robustness: re-run with shifted p₁ (evasive attacker) and with log-format drift injected.
+C6: Integration and decision support system
+MVP: case (variants + terms) → C1 scores, C2 ranking → bridge variant→gene→disease → combined ranker → ranked diagnoses
+
+Full design: VariantGeneDiseaseBridge, ScoreSource«interface» (OOF for experiments, Live for real input; the harness asserts OOF), EvidenceAggregator, RankingStrategy (FilterThenRank, BayesianFusion, WeightedFusion), ConformalRanker, WhatIfAnalyzer, RankStabilityAnalyzer, QuestionSelector, AbstentionPolicy, ExplanationBuilder, DiagnosisService.
+
+Bayesian fusion: posterior odds = prior odds × phenotype likelihood ratio × genotype likelihood ratio.
+
+Genotype LR for disease d: take the patient's best calibrated pathogenicity p among variants in d's genes, shift the prior as in section 2, and convert to an LR. With no hit, use a tunable LR < 1 (absence of a found variant is weak evidence, not exclusion).
+Priors: uniform by default; test sensitivity to prevalence-informed priors.
+Parameters are tuned on the dev cohort only; everything is evaluated on the test cohort and on G2.
+
+DSS functions:
+
+Differential with posterior probabilities (calibrated by temperature, section C2).
+Conformal set: nonconformity score = −log posterior of a candidate; the threshold is the (1−α)-quantile of the true disease's score on the calibration cohort. Report coverage and average set size across noise levels, and show coverage failing honestly under noise-distribution shift.
+What-if analysis: add, remove, or replace a term and show how the ranking changes. Rank stability by bootstrapping over the patient's terms (rank intervals).
+Next-best-question: choose the symptom s maximizing expected information gain, IG(s) = H(D | evidence) − E over the answer of H(D | evidence, answer), using P(s | d) from the frequency bands and ε. A "no" answer enters as an excluded term. Greedy IG is a strong heuristic, not an optimal policy.
+Abstention: if the conformal set is larger than m or top posterior < θ, recommend "insufficient evidence: gather more information." Plot a risk-coverage curve.
+Explanations: per-term log-LR contributions, the causal-candidate variant and its top features, shared and missing terms.
+Headline DSS result: questions needed to reach a target posterior mass on the true disease, for IG vs random questions vs most-frequent-symptom questions.
+Wording: "research prototype for decision support," never clinical advice.
+C7: Family registry and anonymous connection
+
+Purpose: families who have, or had, the same rare disease can find each other. Requests are sent, accepted or denied, and identities stay anonymous. Only country, disease, and symptoms are public.
+
+Rules:
+
+The account holder is an adult; never store a child's name, birth date, or photo. No free-text profile fields. Public handle is random and unrelated to login.
+Public view exposes only: handle, country (subject to the k-rule), disease, diagnosis status (diagnosed/undiagnosed), case status (current/past), and symptom terms.
+k-rule: if fewer than k visible profiles share (disease, country), show the region instead of the country. Generalize symptoms to ancestors when a combination is still unique. k is configurable (default 5).
+Matching: same disease first; undiagnosed families ranked by phenotype similarity, shown as coarse bands (same principle as C5a, so similarity can't be probed precisely).
+Request state machine:
+ (none) ─send─► PENDING ─accept─► CONNECTED ─close─► CLOSED
+                  │ ├─deny──► DENIED (cooldown)
+                  │ ├─withdraw► WITHDRAWN
+                  │ └─timeout─► EXPIRED
+ BLOCK from any state ends all contact.
+Limits: no requests to self or to blocked profiles; one active pair per two profiles (enforced by a database constraint on a sorted pair key); max pending outgoing requests; daily cap; cooldown after denial; expiry. Accepting opens an anonymous message thread (pseudonyms only), with filters against emails, phone numbers, and links, plus block and report.
+Data model (tables): account, family_profile, profile_term, connection_request, connection, message, block, report, fam_audit, country_region. Roles: fam_public_reader sees one view only.
+Security: argon2id password hashing; parameterized queries only; right to erasure implemented as a hard-delete cascade with tested behavior.
+Re-identification analysis (E16): rare disease + country + symptoms is a quasi-identifier. On synthetic families, measure the equivalence-class size distribution and uniqueness rate before and after suppression and generalization, and plot the privacy-vs-information-loss curve (k-anonymity lineage: Sweeney; ℓ-diversity (verify)). Note that k-anonymity doesn't stop background-knowledge attacks.
+Ethics: all families in the project are fictional. Real families would make it human-participant research with special-category health data, which is out of scope for this project.
+6. Experiment catalogue
+ID	Comp.	Question	Primary output
+E1	C1	Label attrition by review tier	Table
+E2	C1	Leakage: random vs gene-grouped CV	AUC gap
+E3	C1	Do baselines lose to XGBoost (missense PR-AUC)?	Table
+E4	C1	Calibration: isotonic vs Platt	Reliability, Brier
+E5	C1	Feature-group ablation, SHAP	Table
+E6	C1	Conformal coverage and efficiency across gene splits	Coverage distribution
+E7	C1	Subgroup audit	Table
+E8	C2	Resnik/Lin vs node2vec vs Bayesian under G1 noise	Curves, seeds
+E9	C2	Same methods under G2 (misspecification)	Curves
+E10	C2	node2vec sensitivity (p, q, dimension)	Table
+E11	C2	Triangle-inequality violations of BMA	Rate
+E12	C3	Generator validation; G1 vs G2 two-sample test	Report
+E13	C4	Recovery vs noise with SBM threshold overlay	Curve
+E14	C4	Stability, connectivity, baselines	Table
+E15	C4	Novelty hold-out	Rates
+E16	C7	Family uniqueness and k-anonymity trade-off	Curve
+E17	C5a	Attack suite vs heuristic mitigations	TPR@low FPR, AUC
+E18	C5a	Laplace-DP variant and accountant frontier	Frontier
+E19	C5b	Detector ROC, delay, privacy loss before detection	Table, curves
+E20	C5b	Closed-loop defense frontier, robustness to evasion and log drift	Frontier
+E21	C6	Posterior calibration; conformal coverage and set size; shift	Curves
+E22	C6	Questions-to-diagnosis: IG vs baselines	Curve
+E23	C6	Fusion ablation (phenotype, variant, Bayesian, filter) with CIs	Table
+E24	C6	What-if and rank-stability behaviour	Examples, intervals
+E25	all	Runtime and memory vs problem size	Plots, complexity table
+
+Statistical protocol:
+
+Write hypotheses, metrics, and the analysis plan in a dated, committed file before running each experiment.
+Freeze test cohorts. Tune only on dev cohorts.
+Use ≥ 5 seeds for cheap methods and ~20 for stochastic ones.
+Paired bootstrap or permutation tests for method comparisons; Holm correction across each family of comparisons; report effect sizes with confidence intervals.
+Report negative results.
+Follow a prediction-model reporting checklist such as TRIPOD+AI (verify).
+
+Complexity table (for the analysis chapter): ancestor closure O(|T| · depth) memoized; IC O(Σ|anc(A_d)|); ranking as in C2; kNN graph O(n²) exact; Louvain empirically near-linear in edges (verify); federation query O(|R| · |Q|) per node; next-best-question O(|candidates| · |𝒟|); SPRT O(1) per event.
+
+7. Threats to validity (state them before the committee does)
+Construct: synthetic patients aren't real patients. Mitigated by two generators, hold-out tests, and honest framing.
+Internal: leakage (gene, out-of-fold, truth schema), tuning on test. Mitigated by database-enforced separation and frozen cohorts.
+External: ClinVar ascertainment and ancestry bias; Orphanet coverage; simulated institutions. Stated as limits.
+Statistical: many comparisons. Mitigated by Holm correction and pre-registration.
+Theory-assumption: conformal coverage needs exchangeability; DP claims hold only for the implemented mechanism; SPRT needs a stable p₀, p₁; naive Bayes assumes independence. Each is tested or stated.
+Adversary coverage: privacy results cover only the attackers you simulated.
+8. Likely committee questions
+Area	Question	Answer outline
+Data	Where are real patients?	None are free; synthetic from real knowledge bases; G2 and hold-out reduce circularity
+C1	Why is the AUC lower than published tools?	Gene-held-out evaluation; show the E2 gap
+C1	Are the probabilities meaningful?	Calibration, reliability, Brier, conformal coverage
+C2	Why not just use a library?	Baselines implemented from scratch to explain them; node2vec compared, not assumed better
+C2	Naive Bayes ignores dependence	Temperature fit plus conformal layer; cite PhenoSS-style dependence as future work
+C4	Is clustering just recovering your generator?	Noise curve, SBM threshold, novelty hold-out
+C5	"Only scores" isn't private	Threat model, attacks, DP variant, frontier
+C5	Why not differential privacy everywhere?	n = 1 matches: sensitivity-utility argument
+C5b	Why should this detector work?	SPRT error control, benign refiners included, evasion tests
+C6	Is the conformal guarantee real?	Statement, assumptions, shift experiment
+C6	Is this clinically usable?	No; research prototype, no clinical claims
+C7	Can families be re-identified?	Measured uniqueness, suppression, residual risk
+Ethics	Is there human data?	None; family module tested on fictional data only
+9. Recruiter-facing packaging
+
+Skills the project visibly demonstrates: data engineering (multi-source ingestion, ID mapping, resilient APIs), applied ML (calibration, leakage control, uncertainty), applied mathematics (probabilistic modelling, information theory, privacy, graph theory), security and privacy engineering (threat model, attacks, detection), software engineering (contracts, CI, property tests, Docker), and reproducible research.
+
+Deliverables for a portfolio:
+
+A repo whose README opens with a one-screen architecture diagram, a one-command demo (make demo), and a "results at a glance" table with your actual numbers.
+A 90-second screen recording of the end-to-end flow (ranked differential, conformal set, next-best-question).
+A one-page "engineering decisions" note (genome build, gene-grouped CV, DB-enforced truth separation).
+A standalone clean notebook plus slides for interviews (data pull, EDA, model, results).
+A CV block in result form. Fill in the numbers: "Built an open, CPU-only rare-disease decision-support platform; quantified leakage inflating AUC from X to Y; calibrated probabilities (Brier Z); conformal differential sets with empirical coverage W; attack-tested privacy layer reducing membership-inference TPR@1%FPR from A to B; adaptive log-mining defense detecting probes after a median of N queries."
+Interview stories, one per component: problem, decision, evidence, trade-off.
+
+Check with your supervisor before making code or the report public, because of assessment and plagiarism-check rules.
+
+10. Build order and gates
+
+No time limit, but gates stay strict: nothing starts until the previous item passes its own tests.
+
+C0 → C1 (Tier 0) → C2 (Tier 0).
+C3 (with G1 and G2) → C4.
+C5a with stub scorer → real scorer → attacks → DP variant.
+C5b after C5a attacks exist (it needs attack traffic to evaluate against).
+C6 fusion → DSS (conformal, what-if, question selection).
+C7, reusing the generator and similarity.
+Tier 3 items only if everything above is done and written up.
+
+Cut order if you must cut: Tier 3 → dashboard polish → SPRT's evasion-robustness study (keep the detector baselines) → Laplace accountant variant (keep the attack and heuristic mitigations) → weighted fusion (keep Bayesian or filter). Never cut evaluation to save a feature.
+
+11. Ethics and compliance updates
+The family module, DSS, and detector all use fictional data only. Add one sentence saying so to the ethics form's summary and data sections, and confirm with Professor Larbaoui that the desk-based category still applies.
+Any human usability test or real-user pilot changes the ethics category and needs Part Two, information sheets, and consent forms.
+Keep the AI-use log and disclose in the methodology; get his written answer on what AI help is allowed for coding.
+Keep claims modest: "research prototype," no clinical or privacy guarantees beyond what is proven or measured.
+12. Reading list additions (verify all titles and years)
+
+Conformal prediction (Vovk et al.; Angelopoulos and Bates tutorial); Dwork and Roth, The Algorithmic Foundations of Differential Privacy; Lyu, Su and Li on the Sparse Vector Technique; Carlini et al. on membership inference; Decelle et al. on SBM detectability; Fortunato and Barthélemy on the resolution limit; Traag et al. (Leiden); Tavtigian et al. (Bayesian framework for ACMG/AMP classification); Golovin and Krause (adaptive submodularity); Sweeney (k-anonymity) and Machanavajjhala et al. (ℓ-diversity); Wald (sequential testing); Liu et al. (Isolation Forest); Gebru et al. (datasheets); Mitchell et al. (model cards); plus the v1 list (Richards, Landrum, Grimm, Saito and Rehmsmeier, Köhler, Grover and Leskovec, Philippakis, Shringarpure and Bustamante, Alshahrani and Hoehndorf).

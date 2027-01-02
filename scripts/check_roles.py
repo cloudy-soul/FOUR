@@ -1,9 +1,8 @@
 """A11 integration checks against the local main database."""
-from dotenv import dotenv_values
 from sqlalchemy import create_engine
 from sqlalchemy.exc import ProgrammingError
 
-from four.core.db import ENV_FILE, build_engine
+from four.core.db import ENV_FILE, build_engine, required_url
 
 
 def require(condition, message):
@@ -20,7 +19,7 @@ def verify_login(engine, role, denied):
         try:
             conn.exec_driver_sql(denied)
         except ProgrammingError as error:
-            require(error.orig.sqlstate == "42501", "Unexpected database error")
+            require(getattr(error.orig, "sqlstate", None) == "42501", "Unexpected database error")
             print(f"{role}: {denied} denied (42501)")
         else:
             raise RuntimeError(f"Unexpected access for {role}")
@@ -28,9 +27,9 @@ def verify_login(engine, role, denied):
 
 def main():
     verify_login(build_engine("main"), "four_pipeline", "SELECT * FROM syn_truth.ground_truth")
-    evaluator = dotenv_values(ENV_FILE.with_name(".env.evaluator"))["MAIN_DATABASE_URL"]
+    evaluator = required_url(ENV_FILE.with_name(".env.evaluator"), "MAIN_DATABASE_URL")
     verify_login(create_engine(evaluator), "four_evaluator", "DELETE FROM ref.disease WHERE false")
-    with create_engine(dotenv_values(ENV_FILE)["BOOTSTRAP_DATABASE_URL"]).connect() as conn:
+    with create_engine(required_url(ENV_FILE, "BOOTSTRAP_DATABASE_URL")).connect() as conn:
         rows = conn.exec_driver_sql("""
             SELECT r.rolname, n.nspname, c.relname, p,
                    has_table_privilege(r.oid, c.oid, p)

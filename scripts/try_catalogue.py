@@ -1,8 +1,7 @@
 import json
+
 from config.settings import CATALOGUE_PATH
-
 from four.phenotype.rank import rank_disease
-
 
 with CATALOGUE_PATH.open(encoding="utf-8") as file:
     diseases = json.load(file)

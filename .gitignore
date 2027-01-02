@@ -10,3 +10,9 @@ __pycache__/
 .pytest_cache/
 .env.pipeline
 .env.evaluator
+
+reports/
+
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
