@@ -1,0 +1,27 @@
+A1 — Verified the development tools by checking Python 3.11.17 inside .venv and running the version commands for Git, Docker and the PostgreSQL client on the Mac.
+
+A2 — Updated the existing repository’s .gitignore to keep local data, .env credentials, virtual environments, model files, Python caches and notebook checkpoints out of new Git changes without removing previously tracked files.
+
+A3 — Organised the backend into ten Python subpackages under src/four, moved the Jaccard ranker into phenotype/ and the Orphadata importer into ingest/, and updated scripts/ and tests/ to use the relocated fixtures and processed catalogue.
+
+A4 — Created an isolated Python 3.11 environment in .venv with uv, pinned Numba and llvmlite for Intel Mac compatibility in requirements.in, and verified all 21 required imports with scripts/check_imports.py.
+
+A5 — Selected Karate Club 1.2.2 after an isolated installation trial and added tests/test_embedding.py to confirm that Node2Vec produces one finite eight-dimensional vector for each node of a ten-node cycle graph.
+
+A6 — Recorded installed package versions in requirements.txt with pip freeze, selected CPU-only XGBoost for Linux using platform markers, and verified the same four tests in the development environment, a fresh Mac environment and the four:local Docker image.
+
+A7 — Defined the main and two node connection URLs, genome build, random seed and minimum anonymity bucket size in .env.example, then generated separate database passwords in the Git-ignored root .env file.
+
+A8 — Configured db_main, db_node_a and db_node_b in docker-compose.yml as PostgreSQL 16 services on localhost ports 55432, 55433 and 55434 respectively, each with a persistent volume and a pg_isready health check verified through Docker Compose.
+
+A9 — Implemented build_engine in src/four/core/db.py to prefer exported URLs over .env, check pooled connections before reuse and limit each pool to five simultaneous connections, then used make db-check to run SELECT 1 and confirm each database name.
+
+A10 — Configured Alembic in alembic.ini and migrations/env.py to target only the main database through build_engine("main"), applied migrations/versions/0001_initial.py with alembic upgrade head, and verified revision 0001, both lookup indexes and all 23 tables in PostgreSQL across ref (13), models (1), exp (2), syn (4) and syn_truth (3).
+
+A11 — Applied migrations/versions/0002_roles.py to remove public access to the four database, transfer application ownership to the non-login four_admin role and limit each role to its planned tables, then provisioned separate SCRAM logins with scripts/provision_roles.py and ran make roles-check to verify 805 table permissions and confirm that PostgreSQL denied four_pipeline access to syn_truth.ground_truth with SQLSTATE 42501 while allowing four_evaluator to read it.
+
+A12 — Centralised the raw, processed, catalogue and report paths in config/settings.py, validated GENOME_BUILD, GLOBAL_SEED and K_MIN_BUCKET from the root .env with exported variables taking precedence, and used temporary files in tests/test_settings.py to confirm that switching from GRCh38 to GRCh37 selects grch37.rest.ensembl.org instead of rest.ensembl.org without changing the project's active build.
+
+A13 — Implemented set_seed(seed) in src/four/core/seeds.py to validate the seed before resetting Python's random module and NumPy's legacy stream and returning a fresh NumPy Generator, then verified in tests/test_seeds.py that repeated seeds reproduce all three sequences and different seeds change the output.
+
+Evaluation workflow — Added scripts/evaluate.py and make eval to append test outcomes, file hashes and five-seed Jaccard results to eval-dec, then reproduced the baseline and recorded the ongoing evaluation procedure in AGENTS.md.

@@ -1,0 +1,35 @@
+# FOUR evaluation history
+
+Append each run and its interpretation. Compare results only when the protocol,
+data and seeds match. Keep regressions and failed checks in the history.
+
+## Jaccard protocol v1
+
+For each disease and seed, draw ten synthetic cases with three distinct
+findings sampled from its profile. For the noisy case replace one finding
+with a catalogue term absent from that disease. Rank both cases against
+the full catalogue, including the source. Ties follow catalogue order.
+Recall@k measures the fraction with the source in the first k positions.
+MRR averages the reciprocal source rank. Report means and the population
+standard deviation across seed runs. Repeated samples are not independent
+patients. This small, in-catalogue benchmark measures regression risk only.
+
+## 2027-01-01 14:15:09 UTC — Initial A13 baseline for ranking, configuration and reproducibility
+Pytest exit 0 — 18 passed in 7.45s
+disease_catalogue.json SHA-256 1adb577f17f09e836b62d19f6981dc78ca2122cc015ae1cc9204fb0bbe391bd1
+rank.py SHA-256 73fca0e1128202718abdaa875c68157573e78b025191e3e5a18dfd56a34e698f
+evaluate.py SHA-256 bfde14033a87f8457d2c7b11f5572e9df8103e89c26bad431b7ffb3a05ea0792
+requirements.txt SHA-256 fad29418458ae48f8a2270591aeaf037011117a7cd6ea24ddc08ed5090e50298
+Jaccard v1, 10 diseases, seeds (42, 43, 44, 45, 46), 500 cases per condition.
+- Three findings — Recall@1 0.8080 ± 0.0293, Recall@5 1.0000 ± 0.0000, Recall@10 1.0000 ± 0.0000, MRR 0.8960 ± 0.0179
+- One replacement — Recall@1 0.6780 ± 0.0256, Recall@5 0.9980 ± 0.0040, Recall@10 1.0000 ± 0.0000, MRR 0.8209 ± 0.0136
+
+Interpretation — Replacing one finding reduced first-place recovery from
+404/500 to 339/500 (13.0 percentage points). Recall@10 is guaranteed with
+ten candidates. Track Recall@1 and MRR as the main comparisons for this
+sample. A second run reproduced all displayed ranking metrics exactly.
+
+The passing suite includes host selection, seed reproducibility and a
+Node2Vec smoke test (10 nodes, 8 finite coordinates per node). Embedding
+quality on HPO and variant prediction have not yet been evaluated.
+Keep this as the first baseline. No earlier comparable measurement exists.

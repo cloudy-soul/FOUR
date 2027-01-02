@@ -1,5 +1,5 @@
 PYTHON ?= .venv/bin/python
-export PYTHONPATH := src
+export PYTHONPATH := src:.
 
 .PHONY: test demo catalogue check
 test:
@@ -15,3 +15,16 @@ check:
 	$(PYTHON) scripts/check_imports.py
 	$(PYTHON) -m pip check
 	$(MAKE) test
+
+.PHONY: db-check
+db-check:
+	$(PYTHON) scripts/check_db.py
+
+.PHONY: roles-check
+roles-check:
+	$(PYTHON) scripts/check_roles.py
+
+.PHONY: eval
+export CHANGE
+eval:
+	$(PYTHON) scripts/evaluate.py "$$CHANGE"

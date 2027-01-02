@@ -1,6 +1,7 @@
 *
 !requirements.txt
 !src/
+!config/
 !scripts/
 !tests/
 !pytest.ini

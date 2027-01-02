@@ -1,11 +1,9 @@
 import json
-from pathlib import Path
 import xml.etree.ElementTree as ET
 
 
-PROJECT_DIR = Path(__file__).resolve().parents[3]
-XML_PATH = PROJECT_DIR / "data" / "raw" / "en_product4.xml"
-OUTPUT_PATH = PROJECT_DIR / "data" / "processed" / "disease_catalogue.json"
+from config.settings import CATALOGUE_PATH as OUTPUT_PATH, RAW_DIR
+XML_PATH = RAW_DIR / "en_product4.xml"
 DISEASE_LIMIT = 10
 
 

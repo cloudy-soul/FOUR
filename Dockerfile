@@ -4,6 +4,8 @@ ENV PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && pip check
+ENV PYTHONPATH=/app/src:/app
+COPY config/ config/
 COPY src/ src/
 COPY scripts/ scripts/
 COPY tests/ tests/

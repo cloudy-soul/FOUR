@@ -1,11 +1,10 @@
 import json
-from pathlib import Path
+from config.settings import CATALOGUE_PATH
 
 from four.phenotype.rank import rank_disease
 
-catalogue_path = Path(__file__).resolve().parents[1] / "data" / "processed" / "disease_catalogue.json"
 
-with catalogue_path.open(encoding="utf-8") as file:
+with CATALOGUE_PATH.open(encoding="utf-8") as file:
     diseases = json.load(file)
 
 other_diseases = [
